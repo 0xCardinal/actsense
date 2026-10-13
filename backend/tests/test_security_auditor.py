@@ -151,11 +151,6 @@ class TestSecurityAuditorIntegration:
         issues = SecurityAuditor.check_malicious_base64_decode(workflow_with_base64_decode)
         assert isinstance(issues, list)
     
-    def test_check_continue_on_error_critical_job(self, workflow_with_continue_on_error):
-        """Test check_continue_on_error_critical_job delegation."""
-        issues = SecurityAuditor.check_continue_on_error_critical_job(workflow_with_continue_on_error)
-        assert isinstance(issues, list)
-    
     def test_check_obfuscation_detection(self, workflow_with_obfuscation):
         """Test check_obfuscation_detection delegation."""
         issues = SecurityAuditor.check_obfuscation_detection(workflow_with_obfuscation)
@@ -166,11 +161,6 @@ class TestSecurityAuditorIntegration:
         issues = SecurityAuditor.check_artifact_exposure_risk(workflow_with_artifact_upload)
         assert isinstance(issues, list)
     
-    def test_check_token_permission_escalation(self, workflow_with_token_manipulation):
-        """Test check_token_permission_escalation delegation."""
-        issues = SecurityAuditor.check_token_permission_escalation(workflow_with_token_manipulation)
-        assert isinstance(issues, list)
-    
     def test_check_cross_repository_access(self, workflow_with_cross_repo_access):
         """Test check_cross_repository_access delegation."""
         issues = SecurityAuditor.check_cross_repository_access(workflow_with_cross_repo_access, "owner/repo")
@@ -178,27 +168,12 @@ class TestSecurityAuditorIntegration:
         cross_repo_issues = [i for i in issues if i.get("type") == "cross_repository_access"]
         assert len(cross_repo_issues) > 0
     
-    def test_check_environment_bypass(self, workflow_with_environment_bypass):
-        """Test check_environment_bypass delegation."""
-        issues = SecurityAuditor.check_environment_bypass(workflow_with_environment_bypass)
-        assert isinstance(issues, list)
-    
     def test_check_secrets_access_untrusted(self, workflow_with_secrets_to_untrusted):
         """Test check_secrets_access_untrusted delegation."""
         issues = SecurityAuditor.check_secrets_access_untrusted(workflow_with_secrets_to_untrusted)
         assert isinstance(issues, list)
         untrusted_issues = [i for i in issues if i.get("type") == "secrets_access_untrusted"]
         assert len(untrusted_issues) > 0
-    
-    def test_check_excessive_write_permissions(self, workflow_with_overly_permissive):
-        """Test check_excessive_write_permissions delegation."""
-        issues = SecurityAuditor.check_excessive_write_permissions(workflow_with_overly_permissive)
-        assert isinstance(issues, list)
-    
-    def test_check_artifact_retention(self, workflow_with_long_artifact_retention):
-        """Test check_artifact_retention delegation."""
-        issues = SecurityAuditor.check_artifact_retention(workflow_with_long_artifact_retention)
-        assert isinstance(issues, list)
     
     def test_check_matrix_strategy(self, workflow_with_secrets_in_matrix):
         """Test check_matrix_strategy delegation."""
@@ -210,11 +185,6 @@ class TestSecurityAuditorIntegration:
     def test_check_workflow_dispatch_inputs(self, workflow_with_unvalidated_inputs):
         """Test check_workflow_dispatch_inputs delegation."""
         issues = SecurityAuditor.check_workflow_dispatch_inputs(workflow_with_unvalidated_inputs)
-        assert isinstance(issues, list)
-    
-    def test_check_environment_secrets(self, workflow_with_environment_secrets):
-        """Test check_environment_secrets delegation."""
-        issues = SecurityAuditor.check_environment_secrets(workflow_with_environment_secrets)
         assert isinstance(issues, list)
     
     @pytest.mark.asyncio
@@ -233,48 +203,16 @@ class TestSecurityAuditorIntegration:
         issues = SecurityAuditor.check_untrusted_third_party_actions(workflow_with_untrusted_action)
         assert isinstance(issues, list)
     
-    def test_check_network_traffic_filtering(self, workflow_with_network_operations):
-        """Test check_network_traffic_filtering delegation."""
-        issues = SecurityAuditor.check_network_traffic_filtering(workflow_with_network_operations)
-        assert isinstance(issues, list)
-    
-    def test_check_file_tampering_protection(self, workflow_with_file_tampering):
-        """Test check_file_tampering_protection delegation."""
-        issues = SecurityAuditor.check_file_tampering_protection(workflow_with_file_tampering)
-        assert isinstance(issues, list)
-    
     def test_check_audit_logging(self, sample_workflow):
         """Test check_audit_logging delegation."""
         issues = SecurityAuditor.check_audit_logging(sample_workflow)
         assert isinstance(issues, list)
     
-    def test_check_branch_protection_bypass(self, workflow_with_branch_protection_bypass):
-        """Test check_branch_protection_bypass delegation."""
-        issues = SecurityAuditor.check_branch_protection_bypass(workflow_with_branch_protection_bypass)
-        assert isinstance(issues, list)
-        bypass_issues = [i for i in issues if isinstance(i, dict) and i.get("type") == "branch_protection_bypass"]
         # Detection depends on specific patterns
     
     def test_check_code_injection_via_workflow_inputs(self, workflow_with_shell_injection):
         """Test check_code_injection_via_workflow_inputs delegation."""
         issues = SecurityAuditor.check_code_injection_via_workflow_inputs(workflow_with_shell_injection)
-        assert isinstance(issues, list)
-    
-    def test_check_runner_label_confusion(self, workflow_with_runner_label_confusion):
-        """Test check_runner_label_confusion delegation."""
-        issues = SecurityAuditor.check_runner_label_confusion(workflow_with_runner_label_confusion)
-        assert isinstance(issues, list)
-        confusion_issues = [i for i in issues if i.get("type") == "runner_label_confusion"]
-        assert len(confusion_issues) > 0
-    
-    def test_check_self_hosted_runner_secrets(self, workflow_with_public_repo_self_hosted):
-        """Test check_self_hosted_runner_secrets delegation."""
-        issues = SecurityAuditor.check_self_hosted_runner_secrets(workflow_with_public_repo_self_hosted)
-        assert isinstance(issues, list)
-    
-    def test_check_runner_environment_security(self, workflow_with_self_hosted_runner):
-        """Test check_runner_environment_security delegation."""
-        issues = SecurityAuditor.check_runner_environment_security(workflow_with_self_hosted_runner)
         assert isinstance(issues, list)
     
     def test_check_repository_visibility_risks(self, workflow_with_public_repo_self_hosted):
@@ -295,4 +233,3 @@ class TestSecurityAuditorIntegration:
         assert isinstance(issues, list)
         unpinned_issues = [i for i in issues if i.get("type") == "unpinned_version"]
         assert len(unpinned_issues) == 0
-

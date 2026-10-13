@@ -199,33 +199,11 @@ class TestPinningAndVersions:
         assert _types(issues) == ["deprecated_action"]
 
 
-class TestPermissions:
-    def test_named_workflow_is_checked(self):
-        wf = {"name": "CI", "on": "push", "permissions": "write-all",
-              "jobs": {"test": {"runs-on": "ubuntu-latest", "steps": [{"run": "x"}]}}}
-        assert "excessive_write_permissions" in _types(r.check_excessive_write_permissions(wf))
-
-    def test_job_level_permissions_override_workflow(self):
-        wf = {"on": "push", "permissions": "write-all",
-              "jobs": {"test": {"runs-on": "ubuntu-latest", "permissions": {"contents": "read"}, "steps": []}}}
-        assert r.check_excessive_write_permissions(wf) == []
-
-
 class TestMisc:
-    def test_rsync_is_not_netcat(self):
-        assert r.check_network_traffic_filtering(_wf([{"run": "rsync -a src/ dst 2"}])) == []
 
     def test_local_action_with_secret_is_not_untrusted(self):
         wf = _wf([{"uses": "./.github/actions/deploy", "with": {"token": "${{ secrets.T }}"}}])
         assert r.check_secrets_access_untrusted(wf) == []
-
-    def test_plain_bearer_token_use_is_not_escalation(self):
-        wf = _wf([{"run": 'curl -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user'}])
-        assert r.check_token_permission_escalation(wf) == []
-
-    def test_base64_encoding_the_token_is_escalation(self):
-        wf = _wf([{"run": 'echo "$GITHUB_TOKEN" | base64'}])
-        assert "token_permission_escalation" in _types(r.check_token_permission_escalation(wf))
 
     def test_persist_credentials_default_with_artifact_upload(self):
         wf = _wf([{"uses": "actions/checkout@v4"},

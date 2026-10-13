@@ -65,21 +65,6 @@ class SecurityAuditor:
         """Check for use of self-hosted runners and related security issues."""
         return security_rules.check_self_hosted_runners(workflow, is_public_repo)
     @staticmethod
-    def check_runner_label_confusion(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for runner label confusion attacks."""
-        return security_rules.check_runner_label_confusion(workflow)
-
-    @staticmethod
-    def check_self_hosted_runner_secrets(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for secrets management issues with self-hosted runners."""
-        return security_rules.check_self_hosted_runner_secrets(workflow)
-    
-    @staticmethod
-    def check_runner_environment_security(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for environment-specific security issues with self-hosted runners."""
-        return security_rules.check_runner_environment_security(workflow)
-    
-    @staticmethod
     def check_repository_visibility_risks(workflow: Dict[str, Any], is_public_repo: bool = False) -> List[Dict[str, Any]]:
         """Check for risks based on repository visibility with self-hosted runners."""
         return security_rules.check_repository_visibility_risks(workflow, is_public_repo)
@@ -131,10 +116,6 @@ class SecurityAuditor:
         return security_rules.check_malicious_base64_decode(workflow)
     
     @staticmethod
-    def check_continue_on_error_critical_job(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for continue-on-error in critical jobs that should fail on error."""
-        return security_rules.check_continue_on_error_critical_job(workflow)
-    @staticmethod
     def check_obfuscation_detection(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check for code obfuscation patterns that may hide malicious code."""
         return security_rules.check_obfuscation_detection(workflow)
@@ -143,32 +124,15 @@ class SecurityAuditor:
         """Check for artifact exposure risks from unsafe artifact upload configurations."""
         return security_rules.check_artifact_exposure_risk(workflow)
     @staticmethod
-    def check_token_permission_escalation(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for patterns that could lead to token permission escalation."""
-        return security_rules.check_token_permission_escalation(workflow)
-    @staticmethod
     def check_cross_repository_access(workflow: Dict[str, Any], current_repo: Optional[str] = None) -> List[Dict[str, Any]]:
         """Check for unauthorized cross-repository access."""
         return security_rules.check_cross_repository_access(workflow, current_repo)
     
     @staticmethod
-    def check_environment_bypass(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for potential environment protection bypass."""
-        return security_rules.check_environment_bypass(workflow)
-    @staticmethod
     def check_secrets_access_untrusted(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check for secrets passed to untrusted actions."""
         return security_rules.check_secrets_access_untrusted(workflow)
     
-    @staticmethod
-    def check_excessive_write_permissions(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for excessive write permissions on read-only workflows."""
-        return security_rules.check_excessive_write_permissions(workflow)
-
-    @staticmethod
-    def check_artifact_retention(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for artifact retention settings."""
-        return security_rules.check_artifact_retention(workflow)
     @staticmethod
     def check_matrix_strategy(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check for unsafe matrix strategy usage."""
@@ -178,11 +142,6 @@ class SecurityAuditor:
     def check_workflow_dispatch_inputs(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check for workflow_dispatch inputs without validation."""
         return security_rules.check_workflow_dispatch_inputs(workflow)
-    
-    @staticmethod
-    def check_environment_secrets(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for environment secrets usage patterns."""
-        return security_rules.check_environment_secrets(workflow)
     
     @staticmethod
     async def check_deprecated_actions(workflow: Dict[str, Any], client: Optional[GitHubClient] = None) -> List[Dict[str, Any]]:
@@ -203,21 +162,9 @@ class SecurityAuditor:
         """Check for use of untrusted third-party GitHub Actions with enhanced suspicious pattern detection."""
         return security_rules.check_untrusted_third_party_actions(workflow)
     @staticmethod
-    def check_network_traffic_filtering(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for potentially dangerous network operations that could exfiltrate data."""
-        return security_rules.check_network_traffic_filtering(workflow)
-    @staticmethod
-    def check_file_tampering_protection(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for build jobs that modify files, which could be tampered with."""
-        return security_rules.check_file_tampering_protection(workflow)
-    @staticmethod
     def check_audit_logging(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check for sensitive operations that should have detailed audit logging."""
         return security_rules.check_audit_logging(workflow)
-    @staticmethod
-    def check_branch_protection_bypass(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for workflows that could bypass branch protection rules."""
-        return security_rules.check_branch_protection_bypass(workflow)
     @staticmethod
     def check_code_injection_via_workflow_inputs(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check for code injection via workflow inputs."""
@@ -465,33 +412,6 @@ class SecurityAuditor:
                     issue["line_number"] = line_num
         issues.extend(runner_issues)
         
-        # Check runner label confusion
-        label_confusion_issues = SecurityAuditor.check_runner_label_confusion(workflow)
-        if content and label_confusion_issues:
-            for issue in label_confusion_issues:
-                line_num = security_rules._find_line_number(content, "runs-on", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(label_confusion_issues)
-        
-        # Check self-hosted runner secrets
-        runner_secrets_issues = SecurityAuditor.check_self_hosted_runner_secrets(workflow)
-        if content and runner_secrets_issues:
-            for issue in runner_secrets_issues:
-                line_num = security_rules._find_line_number(content, "run:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(runner_secrets_issues)
-        
-        # Check runner environment security
-        runner_env_issues = SecurityAuditor.check_runner_environment_security(workflow)
-        if content and runner_env_issues:
-            for issue in runner_env_issues:
-                line_num = security_rules._find_line_number(content, "run:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(runner_env_issues)
-        
         # Check repository visibility risks
         visibility_risks_issues = SecurityAuditor.check_repository_visibility_risks(workflow, is_public_repo=is_public_repo)
         if content and visibility_risks_issues:
@@ -653,13 +573,6 @@ class SecurityAuditor:
         issues.extend(ref_mismatch_issues)
 
         _log("  Checking best practices & artifacts")
-        artifact_issues = SecurityAuditor.check_artifact_retention(workflow)
-        if content and artifact_issues:
-            for issue in artifact_issues:
-                line_num = security_rules._find_line_number(content, "upload-artifact", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(artifact_issues)
         
         # Check matrix strategy
         matrix_issues = SecurityAuditor.check_matrix_strategy(workflow)
@@ -678,15 +591,6 @@ class SecurityAuditor:
                 if line_num:
                     issue["line_number"] = line_num
         issues.extend(dispatch_issues)
-        
-        # Check environment secrets
-        env_issues = SecurityAuditor.check_environment_secrets(workflow)
-        if content and env_issues:
-            for issue in env_issues:
-                line_num = security_rules._find_line_number(content, "environment:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(env_issues)
         
         _log("  Checking supply chain & third-party actions")
         deprecated_issues = await SecurityAuditor.check_deprecated_actions(workflow, client)
@@ -730,26 +634,6 @@ class SecurityAuditor:
         
         # Long-term credentials are now checked in check_secrets_in_workflow above
         
-        # Check for network traffic filtering
-        network_issues = SecurityAuditor.check_network_traffic_filtering(workflow)
-        if content and network_issues:
-            for issue in network_issues:
-                line_num = security_rules._find_line_number(content, "curl", issue.get("job", ""))
-                if not line_num:
-                    line_num = security_rules._find_line_number(content, "wget", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(network_issues)
-        
-        # Check for file tampering protection
-        tamper_issues = SecurityAuditor.check_file_tampering_protection(workflow)
-        if content and tamper_issues:
-            for issue in tamper_issues:
-                line_num = security_rules._find_line_number(content, "run:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(tamper_issues)
-        
         # Check for audit logging
         audit_issues = SecurityAuditor.check_audit_logging(workflow)
         if content and audit_issues:
@@ -758,15 +642,6 @@ class SecurityAuditor:
                 if line_num:
                     issue["line_number"] = line_num
         issues.extend(audit_issues)
-        
-        # Check for branch protection bypass
-        branch_issues = SecurityAuditor.check_branch_protection_bypass(workflow)
-        if content and branch_issues:
-            for issue in branch_issues:
-                line_num = security_rules._find_line_number(content, "gh pr", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(branch_issues)
         
         # Check for code injection via workflow inputs
         injection_issues = SecurityAuditor.check_code_injection_via_workflow_inputs(workflow)
@@ -796,15 +671,6 @@ class SecurityAuditor:
                 if line_num:
                     issue["line_number"] = line_num
         issues.extend(base64_issues)
-        
-        # Check for continue-on-error in critical jobs
-        continue_error_issues = SecurityAuditor.check_continue_on_error_critical_job(workflow)
-        if content and continue_error_issues:
-            for issue in continue_error_issues:
-                line_num = security_rules._find_line_number(content, "continue-on-error", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(continue_error_issues)
         
         # Check for obfuscation patterns
         obfuscation_issues = SecurityAuditor.check_obfuscation_detection(workflow)
@@ -887,13 +753,6 @@ class SecurityAuditor:
         issues.extend(version_issues)
         
         _log("  Checking privilege escalation & access control")
-        token_escalation_issues = SecurityAuditor.check_token_permission_escalation(workflow)
-        if content and token_escalation_issues:
-            for issue in token_escalation_issues:
-                line_num = security_rules._find_line_number(content, "run:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(token_escalation_issues)
         
         # Check cross-repository access
         cross_repo_issues = SecurityAuditor.check_cross_repository_access(workflow, current_repo)
@@ -907,15 +766,6 @@ class SecurityAuditor:
                     issue["line_number"] = line_num
         issues.extend(cross_repo_issues)
         
-        # Check environment bypass
-        env_bypass_issues = SecurityAuditor.check_environment_bypass(workflow)
-        if content and env_bypass_issues:
-            for issue in env_bypass_issues:
-                line_num = security_rules._find_line_number(content, "run:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(env_bypass_issues)
-        
         # Check secrets access to untrusted actions
         secrets_untrusted_issues = SecurityAuditor.check_secrets_access_untrusted(workflow)
         if content and secrets_untrusted_issues:
@@ -927,14 +777,5 @@ class SecurityAuditor:
                     if line_num:
                         issue["line_number"] = line_num
         issues.extend(secrets_untrusted_issues)
-        
-        # Check excessive write permissions
-        excessive_write_issues = SecurityAuditor.check_excessive_write_permissions(workflow)
-        if content and excessive_write_issues:
-            for issue in excessive_write_issues:
-                line_num = security_rules._find_line_number(content, "permissions", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(excessive_write_issues)
         
         return issues

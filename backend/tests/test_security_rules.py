@@ -183,14 +183,6 @@ class TestSelfHostedRunners:
         assert len(write_all_issues) > 0
         assert "actsense.dev/vulnerabilities/self_hosted_runner_write_all" in write_all_issues[0]["evidence"]["vulnerability"]
     
-    def test_runner_label_confusion(self, workflow_with_runner_label_confusion):
-        """Test detection of runner label confusion."""
-        issues = security_rules.check_runner_label_confusion(workflow_with_runner_label_confusion)
-        
-        assert len(issues) > 0
-        assert issues[0]["type"] == "runner_label_confusion"
-        assert "actsense.dev/vulnerabilities/runner_label_confusion" in issues[0]["evidence"]["vulnerability"]
-    
     def test_public_repo_self_hosted_secrets(self, workflow_with_public_repo_self_hosted):
         """Test detection of secrets in public repo with self-hosted runner."""
         issues = security_rules.check_repository_visibility_risks(workflow_with_public_repo_self_hosted, is_public_repo=True)
@@ -327,7 +319,6 @@ class TestScriptInjection:
         assert len(ps_issues) > 0
         assert "actsense.dev/vulnerabilities/script_injection" in ps_issues[0]["evidence"]["vulnerability"]
     
-
 
 class TestRiskyContextUsage:
     """Tests for risky GitHub context usage."""
@@ -532,18 +523,6 @@ class TestArtifactVulnerabilities:
             assert "actsense.dev/vulnerabilities/artifact_exposure_risk" in artifact_issues[0]["evidence"]["vulnerability"]
 
 
-class TestTokenPermissionEscalation:
-    """Tests for token permission escalation."""
-    
-    def test_token_permission_escalation(self, workflow_with_token_manipulation):
-        """Test detection of token permission escalation patterns."""
-        issues = security_rules.check_token_permission_escalation(workflow_with_token_manipulation)
-        
-        token_issues = [i for i in issues if i.get("type") == "token_permission_escalation"]
-        if len(token_issues) > 0:
-            assert "actsense.dev/vulnerabilities/token_permission_escalation" in token_issues[0]["evidence"]["vulnerability"]
-
-
 class TestCrossRepositoryAccess:
     """Tests for cross-repository access."""
     
@@ -554,18 +533,6 @@ class TestCrossRepositoryAccess:
         cross_repo_issues = [i for i in issues if i.get("type") == "cross_repository_access"]
         assert len(cross_repo_issues) > 0
         assert "actsense.dev/vulnerabilities/cross_repository_access" in cross_repo_issues[0]["evidence"]["vulnerability"]
-
-
-class TestEnvironmentBypass:
-    """Tests for environment protection bypass."""
-    
-    def test_environment_bypass_risk(self, workflow_with_environment_bypass):
-        """Test detection of environment bypass risks."""
-        issues = security_rules.check_environment_bypass(workflow_with_environment_bypass)
-        
-        env_issues = [i for i in issues if i.get("type") == "environment_bypass_risk"]
-        if len(env_issues) > 0:
-            assert "actsense.dev/vulnerabilities/environment_bypass_risk" in env_issues[0]["evidence"]["vulnerability"]
 
 
 class TestSecretsAccessUntrusted:
@@ -579,67 +546,6 @@ class TestSecretsAccessUntrusted:
         assert len(untrusted_issues) > 0
         assert "actsense.dev/vulnerabilities/secrets_access_untrusted" in untrusted_issues[0]["evidence"]["vulnerability"]
     
-    def test_secret_in_environment(self):
-        """Test detection of secrets in environment variables."""
-        workflow = {
-            "name": "Secret in Env",
-            "on": ["push"],
-            "jobs": {
-                "test": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [
-                        {
-                            "name": "Test",
-                            "run": "echo $SECRET",
-                            "env": {
-                                "SECRET": "${{ secrets.MY_SECRET }}"
-                            }
-                        }
-                    ]
-                }
-            }
-        }
-        
-        issues = security_rules.check_self_hosted_runner_secrets(workflow)
-        env_secret_issues = [i for i in issues if i.get("type") == "secret_in_environment"]
-        if len(env_secret_issues) > 0:
-            assert "actsense.dev/vulnerabilities/secret_in_environment" in env_secret_issues[0]["evidence"]["vulnerability"]
-
-
-class TestNetworkTrafficFiltering:
-    """Tests for network traffic filtering."""
-    
-    def test_unfiltered_network_traffic(self, workflow_with_network_operations):
-        """Test detection of unfiltered network traffic."""
-        issues = security_rules.check_network_traffic_filtering(workflow_with_network_operations)
-        
-        network_issues = [i for i in issues if i.get("type") == "unfiltered_network_traffic"]
-        if len(network_issues) > 0:
-            assert "actsense.dev/vulnerabilities/unfiltered_network_traffic" in network_issues[0]["evidence"]["vulnerability"]
-
-
-class TestFileTamperingProtection:
-    """Tests for file tampering protection."""
-    
-    def test_no_file_tampering_protection(self, workflow_with_file_tampering):
-        """Test detection of file tampering risks."""
-        issues = security_rules.check_file_tampering_protection(workflow_with_file_tampering)
-        
-        tamper_issues = [i for i in issues if i.get("type") == "no_file_tampering_protection"]
-        if len(tamper_issues) > 0:
-            assert "actsense.dev/vulnerabilities/no_file_tampering_protection" in tamper_issues[0]["evidence"]["vulnerability"]
-
-
-class TestBranchProtectionBypass:
-    """Tests for branch protection bypass."""
-    
-    def test_branch_protection_bypass(self, workflow_with_branch_protection_bypass):
-        """Test detection of branch protection bypass."""
-        issues = security_rules.check_branch_protection_bypass(workflow_with_branch_protection_bypass)
-        
-        bypass_issues = [i for i in issues if i.get("type") == "branch_protection_bypass"]
-        if len(bypass_issues) > 0:
-            assert "actsense.dev/vulnerabilities/branch_protection_bypass" in bypass_issues[0].get("evidence", {}).get("vulnerability", "")
         # Note: Detection depends on specific patterns in the workflow
 
 
@@ -685,7 +591,6 @@ class TestUntrustedThirdPartyActions:
         source_issues = [i for i in issues if i.get("type") == "untrusted_action_source"]
         if len(source_issues) > 0:
             assert "actsense.dev/vulnerabilities/untrusted_action_source" in source_issues[0]["evidence"]["vulnerability"]
-
 
 
 class TestRunnerFileAndSecretExposureRules:

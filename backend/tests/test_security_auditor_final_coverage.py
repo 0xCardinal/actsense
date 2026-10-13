@@ -224,34 +224,6 @@ class TestSecurityAuditorFinalCoverage:
             assert isinstance(issues, list)
     
     @pytest.mark.asyncio
-    async def test_audit_workflow_network_curl_fallback_to_wget(self):
-        """Test line number assignment for network traffic with wget fallback."""
-        workflow = {
-            "name": "Test",
-            "on": ["push"],
-            "jobs": {
-                "test": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [
-                        {"run": "wget https://example.com/file"}
-                    ]
-                }
-            }
-        }
-        content = "name: Test\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: wget https://example.com/file"
-        # Mock to return issue but curl not found, should fallback to wget
-        with patch('security_auditor.security_rules.check_network_traffic_filtering') as mock_check:
-            with patch('security_auditor.security_rules._find_line_number') as mock_find:
-                mock_find.side_effect = [None, 5]  # First fails, second succeeds
-                mock_check.return_value = [{
-                    "type": "unfiltered_network_traffic",
-                    "job": "test",
-                    "severity": "medium"
-                }]
-                issues = await SecurityAuditor.audit_workflow(workflow, content=content)
-                assert isinstance(issues, list)
-    
-    @pytest.mark.asyncio
     async def test_audit_workflow_artifact_exposure_download_fallback(self):
         """Test line number assignment for artifact exposure risk with download-artifact fallback."""
         workflow = {
@@ -455,4 +427,3 @@ class TestSecurityAuditorFinalCoverage:
         action_content = "const https = require('https');\nhttps.get('https://example.com/script.js');"
         issues = SecurityAuditor.audit_action("test/action@v1", action_yml=action_yml, action_content=action_content)
         assert isinstance(issues, list)
-

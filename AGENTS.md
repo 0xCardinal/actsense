@@ -343,7 +343,7 @@ def check(workflow):
 
 - `check` asks for what it needs by parameter name: `workflow`, `content` (raw YAML), `client` (`GitHubClient` or `None`), `current_repo`, `is_public_repo`. It may be `async`.
 - `RULE.issue()` sets `type` and `severity` and adds the actsense.dev links to `evidence["vulnerability"]` and `recommendation`. Extra keyword arguments (`job`, `step`, `action`, ...) become top-level issue fields.
-- Shared parsing goes in `rules/github_actions/helpers/` (`on_events`, `iter_jobs`, `iter_steps`, `iter_run_steps`, `iter_env_scopes`, ...). Use them so malformed YAML cannot crash the rule.
+- Shared parsing goes in `rules/github_actions/helpers/`: `workflow.py` (`on_events`, `iter_jobs`, `iter_steps`, `iter_run_steps`, `iter_env_scopes`), `runners.py`, `permissions.py` and `shell.py`. Use them so malformed YAML cannot crash the rule.
 
 #### Step 2: Write tests
 

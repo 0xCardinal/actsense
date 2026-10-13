@@ -1,7 +1,6 @@
 """Security vulnerability and best practice checks for GitHub Actions workflows."""
 from typing import List, Dict, Any, Optional
 import re
-import shlex
 import subprocess
 import tempfile
 import json
@@ -16,6 +15,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config_loader import get_trusted_publishers
 from rules.lines import find_line_number as _find_line_number  # noqa: F401 (used by security_auditor)
+from rules.github_actions.helpers.permissions import effective_permissions as _effective_permissions
+from rules.github_actions.helpers.runners import is_self_hosted as _is_self_hosted
+from rules.github_actions.helpers.shell import SHELL_SEPARATORS as _SHELL_SEPARATORS, split_shell_tokens as _split_shell_tokens
 from rules.github_actions.helpers.workflow import is_truthy as _is_truthy, iter_run_steps as _iter_run_steps, on_events as _on_events
 
 # Security vulnerability and best practice checks
@@ -25,42 +27,6 @@ def _event_inputs(workflow: Dict[str, Any], event: str) -> Dict[str, Any]:
     """Return the ``inputs`` mapping of workflow_dispatch / workflow_call (never None)."""
     inputs = _on_events(workflow).get(event, {}).get("inputs")
     return inputs if isinstance(inputs, dict) else {}
-
-
-def _runner_labels(runs_on: Any) -> List[str]:
-    """Flatten ``runs-on`` (string, list, or ``{group, labels}`` mapping) to lowercase labels."""
-    if isinstance(runs_on, str):
-        return [runs_on.lower()]
-    if isinstance(runs_on, list):
-        return [str(r).lower() for r in runs_on]
-    if isinstance(runs_on, dict):
-        labels = runs_on.get("labels", [])
-        labels = [labels] if isinstance(labels, str) else (labels if isinstance(labels, list) else [])
-        group = runs_on.get("group")
-        return [str(label).lower() for label in labels] + ([f"group:{str(group).lower()}"] if group else [])
-    return []
-
-
-def _is_self_hosted(runs_on: Any) -> bool:
-    """A job is self-hosted if it asks for the ``self-hosted`` label or a runner group.
-
-    Runner groups (``runs-on: {group: ...}``) only contain self-hosted or larger
-    runners, so they carry the same exposure as an explicit self-hosted label.
-    """
-    return any("self-hosted" in label or label.startswith("group:") for label in _runner_labels(runs_on))
-
-
-def _effective_permissions(workflow: Dict[str, Any], job: Dict[str, Any]) -> Any:
-    """Job-level ``permissions`` replace workflow-level ones entirely when present."""
-    if isinstance(job, dict) and "permissions" in job:
-        return job.get("permissions")
-    return workflow.get("permissions")
-
-
-def _permissions_include_write(permissions: Any) -> bool:
-    if permissions == "write-all":
-        return True
-    return isinstance(permissions, dict) and any(v == "write" for v in permissions.values())
 
 
 def check_secrets_in_workflow(workflow: Dict[str, Any], content: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -297,136 +263,6 @@ def check_self_hosted_runners(workflow: Dict[str, Any], is_public_repo: bool = F
                 },
                 "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/self_hosted_runner_write_all"
             })
-
-    return issues
-
-
-def check_runner_label_confusion(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for runner label confusion attacks."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    # GitHub-hosted runner labels. The real confusion vector is a job that lists
-    # `self-hosted` AND one of these hosted-style labels in the SAME runs-on set:
-    # GitHub may route the job to a hosted runner, or an attacker who registers a
-    # self-hosted runner advertising this label could intercept it. Generic OS
-    # labels like `linux`/`windows`/`macos` are legitimate, expected self-hosted
-    # labels and are intentionally NOT flagged.
-    hosted_labels = {"ubuntu-latest", "windows-latest", "macos-latest"}
-
-    for job_name, job in jobs.items():
-        runs_on_value = job.get("runs-on", "")
-        if not runs_on_value:
-            continue
-
-        runner_set = set(_runner_labels(runs_on_value))
-        if not runner_set:
-            continue
-
-        # Only relevant when the job targets a self-hosted runner.
-        if not any("self-hosted" in r for r in runner_set):
-            continue
-
-        # Flag only when a hosted-style label is mixed in alongside self-hosted.
-        collisions = sorted(runner_set & hosted_labels)
-        if collisions:
-            issues.append({
-                "type": "runner_label_confusion",
-                "severity": "high",
-                "message": f"Job '{job_name}' combines a self-hosted runner with GitHub-hosted runner label(s) {', '.join(collisions)} in the same runs-on. This is ambiguous and can be exploited via runner label confusion.",
-                "job": job_name,
-                "runner": runs_on_value,
-                "evidence": {
-                    "job": job_name,
-                    "runner": runs_on_value,
-                    "confusing_labels": collisions,
-                    "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/runner_label_confusion"
-                },
-                "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/runner_label_confusion"
-            })
-
-    return issues
-
-
-def check_self_hosted_runner_secrets(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for secrets management issues with self-hosted runners."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    for job_name, job in jobs.items():
-        if not _is_self_hosted(job.get("runs-on", "")):
-            continue
-
-        steps = job.get("steps", [])
-        for step in steps:
-            run = step.get("run", "")
-            if isinstance(run, str):
-                # Normalize whitespace and use substring checks to avoid regex complexity on untrusted input.
-                normalized_run = "".join(run.lower().split())
-                has_secret_expression = "${{secrets." in normalized_run and "}}" in normalized_run
-            else:
-                has_secret_expression = False
-
-            if has_secret_expression:
-                issues.append({
-                    "type": "self_hosted_runner_secrets_in_run",
-                    "severity": "high",
-                    "message": f"Self-hosted runner in job '{job_name}' uses secrets directly in run commands. Secrets may be exposed in process lists or logs.",
-                    "job": job_name,
-                    "step": step.get("name", "unnamed"),
-                    "evidence": {
-                        "job": job_name,
-                        "step": step.get("name", "unnamed"),
-                        "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/self_hosted_runner_secrets_in_run"
-                    },
-                    "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/self_hosted_runner_secrets_in_run"
-                })
-
-    return issues
-
-
-def check_runner_environment_security(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for environment-specific security issues with self-hosted runners."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    # Network security risk patterns
-    network_risks = [
-        (r'curl.*\|\s*(sudo\s+)?(ba)?sh\b', 'curl piped to shell'),
-        (r'wget.*\|\s*(sudo\s+)?(ba)?sh\b', 'wget piped to shell'),
-        (r'Invoke-WebRequest.*\|\s*iex', 'PowerShell download and execute'),
-        (r'docker\s+run.*--privileged', 'Docker with privileged mode'),
-        (r'docker\s+run.*--cap-add', 'Docker with additional capabilities'),
-    ]
-
-    for job_name, job in jobs.items():
-        if not _is_self_hosted(job.get("runs-on", "")):
-            continue
-
-        steps = job.get("steps", [])
-        for step in steps:
-            run = step.get("run", "")
-            if isinstance(run, str):
-                for pattern, description in network_risks:
-                    if re.search(pattern, run, re.IGNORECASE):
-                        issues.append({
-                            "type": "self_hosted_runner_network_risk",
-                            "severity": "high",
-                            "message": f"Self-hosted runner in job '{job_name}' performs risky network operations: {description}. This could compromise the runner environment.",
-                            "job": job_name,
-                            "step": step.get("name", "unnamed"),
-                            "evidence": {
-                                "job": job_name,
-                                "step": step.get("name", "unnamed"),
-                                "pattern": description,
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/self_hosted_runner_network_risk"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/self_hosted_runner_network_risk"
-                        })
-                        break  # Only report once per step
 
     return issues
 
@@ -1036,22 +872,10 @@ def check_risky_context_usage(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
     return issues
 
 
-_SHELL_SEPARATORS = {"&&", "||", ";", "|"}
-
 
 def _has_risky_context(value: str) -> bool:
     """Return True when a GitHub expression references attacker-controlled context."""
     return bool(_risky_contexts_in(value))
-
-
-def _split_shell_tokens(line: str) -> List[str]:
-    """Split a shell-like line into bounded tokens for lightweight command checks."""
-    spaced = line.replace("&&", " && ").replace("||", " || ")
-    spaced = spaced.replace(";", " ; ").replace("|", " | ")
-    try:
-        return shlex.split(spaced, comments=False, posix=True)
-    except ValueError:
-        return spaced.split()
 
 
 def _command_tail(tokens: List[str], command_index: int, subcommands: set[str]) -> List[str]:
@@ -1100,38 +924,6 @@ def _references_shell_variable(line: str, variable: str) -> bool:
         if end == len(line) or not (line[end].isalnum() or line[end] == "_"):
             return True
         start = end
-
-
-def _iter_shell_command_tokens(run: str):
-    """Yield token groups for shell commands separated by common operators."""
-    for line in run.splitlines():
-        current = []
-        for token in _split_shell_tokens(line):
-            if token in _SHELL_SEPARATORS:
-                if current:
-                    yield current
-                    current = []
-                continue
-            current.append(token)
-        if current:
-            yield current
-
-
-def _has_file_tamper_command(run: str) -> bool:
-    """Detect in-place or destructive file mutation commands without regex backtracking."""
-    for tokens in _iter_shell_command_tokens(run):
-        if tokens and tokens[0] == "sudo":
-            tokens = tokens[1:]
-        if not tokens:
-            continue
-        command = tokens[0]
-        if command in ("sed", "perl") and any(t == "-i" or t.startswith("-i") for t in tokens[1:]):
-            return True
-        if command == "rm" and any(t.startswith("-") and ("r" in t or "f" in t) for t in tokens[1:]):
-            return True
-        if command in ("mv", "cp", "install", "truncate", "dd", "tee"):
-            return True
-    return False
 
 
 def _npm_unpinned_packages(run: str) -> List[str]:
@@ -1753,48 +1545,6 @@ def check_artifact_exposure_risk(workflow: Dict[str, Any]) -> List[Dict[str, Any
     return issues
 
 
-def check_token_permission_escalation(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for patterns that could lead to token permission escalation."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    # Patterns that could lead to permission escalation
-    escalation_patterns = [
-        # Encoding the token defeats log masking -- the classic exfiltration
-        # step. Ordinary use of the token (an Authorization header, gh CLI) is
-        # not escalation and is intentionally not matched.
-        (r'(GITHUB_TOKEN|github\.token|secrets\.[A-Z0-9_]*TOKEN).*\|\s*(base64|xxd|od|rev)\b', 'token encoded to bypass log masking'),
-        (r'\bbase64\b.*<<<\s*["\']?\$\{?(GITHUB_TOKEN|GH_TOKEN)', 'token encoded to bypass log masking'),
-        (r'git\s+config.*credential.*helper.*token', 'Git credential helper with token'),
-    ]
-
-    for job_name, job in jobs.items():
-        steps = job.get("steps", [])
-        for step in steps:
-            run = step.get("run", "")
-            if isinstance(run, str):
-                for pattern, description in escalation_patterns:
-                    if re.search(pattern, run, re.IGNORECASE):
-                        issues.append({
-                            "type": "token_permission_escalation",
-                            "severity": "high",
-                            "message": f"Job '{job_name}' contains pattern that could be used to escalate token permissions: {description}",
-                            "job": job_name,
-                            "step": step.get("name", "unnamed"),
-                            "evidence": {
-                                "job": job_name,
-                                "step": step.get("name", "unnamed"),
-                                "pattern": description,
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/token_permission_escalation"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/token_permission_escalation"
-                        })
-                        break  # Only report once per step
-
-    return issues
-
-
 def check_cross_repository_access(workflow: Dict[str, Any], current_repo: Optional[str] = None) -> List[Dict[str, Any]]:
     """Check for unauthorized cross-repository access."""
     issues = []
@@ -1856,49 +1606,6 @@ def check_cross_repository_access(workflow: Dict[str, Any], current_repo: Option
                             "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/cross_repository_access_command"
                         })
                         break  # Only report once per step
-
-    return issues
-
-
-def check_environment_bypass(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for potential environment protection bypass."""
-    issues = []
-
-    on_events = _on_events(workflow)
-    is_pr_triggered = "pull_request" in on_events or "pull_request_target" in on_events
-
-    # Check if workflow can bypass environment protections
-    if is_pr_triggered:
-        # Look for actions that might bypass environment controls
-        bypass_patterns = [
-            (r'gh\s+workflow\s+run', 'GitHub CLI workflow run'),
-            (r'repository_dispatch', 'repository_dispatch event'),
-            (r'workflow_dispatch', 'workflow_dispatch event'),
-        ]
-
-        jobs = workflow.get("jobs", {})
-        for job_name, job in jobs.items():
-            steps = job.get("steps", [])
-            for step in steps:
-                run = step.get("run", "")
-                if isinstance(run, str):
-                    for pattern, description in bypass_patterns:
-                        if re.search(pattern, run, re.IGNORECASE):
-                            issues.append({
-                                "type": "environment_bypass_risk",
-                                "severity": "high",
-                                "message": f"Pull request triggered workflow may bypass environment protections via {description}",
-                                "job": job_name,
-                                "step": step.get("name", "unnamed"),
-                                "evidence": {
-                                    "job": job_name,
-                                    "step": step.get("name", "unnamed"),
-                                    "pattern": description,
-                                    "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/environment_bypass_risk"
-                                },
-                                "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/environment_bypass_risk"
-                            })
-                            break  # Only report once per step
 
     return issues
 
@@ -1990,139 +1697,6 @@ def check_secrets_access_untrusted(workflow: Dict[str, Any]) -> List[Dict[str, A
                             "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/secret_in_environment"
                         })
                         break  # Only report once per step
-
-    return issues
-
-
-def check_network_traffic_filtering(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for potentially dangerous network operations that could exfiltrate data."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    # Check for potentially dangerous network operations
-    for job_name, job in jobs.items():
-        steps = job.get("steps", [])
-        for step in steps:
-            run = step.get("run", "")
-            if isinstance(run, str):
-                # Check for network operations that could exfiltrate data
-                dangerous_patterns = [
-                    r'\bcurl\s+.*https?://',
-                    r'\bwget\s+.*https?://',
-                    r'(^|[\s;|&])nc\s+\S+\s+\d+',
-                    r'\bncat\s+\S+\s+\d+',
-                    r'\bssh\s+(\S+\s+)*\S+@\S+',
-                ]
-                for pattern in dangerous_patterns:
-                    if re.search(pattern, run, re.IGNORECASE):
-                        issues.append({
-                            "type": "unfiltered_network_traffic",
-                            "severity": "low",
-                            "message": f"Job '{job_name}' makes outbound network connections with no egress filtering configured. If a step or dependency is compromised, nothing restricts where it can send credentials or data.",
-                            "job": job_name,
-                            "step": step.get("name", "unnamed"),
-                            "evidence": {
-                                "job": job_name,
-                                "step": step.get("name", "unnamed"),
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/unfiltered_network_traffic"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/unfiltered_network_traffic"
-                        })
-                        break
-
-    return issues
-
-
-def check_file_tampering_protection(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for build jobs that modify files, which could be tampered with."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    # Only consider build/release-style jobs, identified by the job name rather
-    # than a substring match against the whole serialized job (which matched far
-    # too eagerly).
-    build_keywords = ("build", "deploy", "release", "publish", "package")
-
-    for job_name, job in jobs.items():
-        is_build_job = any(keyword in job_name.lower() for keyword in build_keywords)
-
-        if is_build_job:
-            # Check for file modification operations
-            steps = job.get("steps", [])
-            for step in steps:
-                run = step.get("run", "")
-                if isinstance(run, str):
-                    # Check for in-place / destructive file operations
-                    if _has_file_tamper_command(run):
-                        issues.append({
-                            "type": "no_file_tampering_protection",
-                            "severity": "low",
-                            "message": f"Build job '{job_name}' modifies files, which could be tampered with during build. File tampering protection should be implemented.",
-                            "job": job_name,
-                            "evidence": {
-                                "job": job_name,
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/no_file_tampering_protection"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/no_file_tampering_protection"
-                        })
-                        break
-
-    return issues
-
-
-def check_branch_protection_bypass(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for workflows that could bypass branch protection rules."""
-    issues = []
-
-    on_events = _on_events(workflow)
-
-    # Check for workflows that auto-approve PRs
-    if "pull_request" in on_events or "pull_request_target" in on_events:
-        jobs = workflow.get("jobs", {})
-        for job_name, job in jobs.items():
-            steps = job.get("steps", [])
-            for step in steps:
-                run = step.get("run", "")
-                uses = step.get("uses", "")
-
-                # Check for auto-approval or auto-merge. Match specific sinks
-                # only: the `gh pr review/merge/approve` CLI commands or a direct
-                # call to the PR reviews API approving the PR. Bare words like
-                # "merge"/"approve"/"bypass" (e.g. `git merge main`) are not flagged.
-                if isinstance(run, str):
-                    if re.search(r'gh\s+pr\s+(review|merge|approve)\b', run, re.IGNORECASE) or \
-                       re.search(r'pulls/[^/\s]+/reviews', run, re.IGNORECASE):
-                        issues.append({
-                            "type": "branch_protection_bypass",
-                            "severity": "high",
-                            "message": f"Workflow may auto-approve/merge PRs, bypassing branch protection rules. This undermines code review and security controls.",
-                            "job": job_name,
-                            "step": step.get("name", "unnamed"),
-                            "evidence": {
-                                "job": job_name,
-                                "step": step.get("name", "unnamed"),
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/branch_protection_bypass"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/branch_protection_bypass"
-                        })
-
-                if isinstance(uses, str):
-                    if "auto-approve" in uses.lower() or "auto-merge" in uses.lower():
-                        issues.append({
-                            "type": "branch_protection_bypass",
-                            "severity": "high",
-                            "message": f"Workflow uses action that may auto-approve/merge PRs. This bypasses branch protection rules and security controls.",
-                            "job": job_name,
-                            "action": uses,
-                            "evidence": {
-                                "job": job_name,
-                                "action": uses,
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/branch_protection_bypass"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/branch_protection_bypass"
-                        })
 
     return issues
 
@@ -3126,141 +2700,6 @@ def check_github_token_permissions(workflow: Dict[str, Any]) -> List[Dict[str, A
     return issues
 
 
-def check_continue_on_error_critical_job(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for continue-on-error in critical jobs that should fail on error."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    # Define critical job patterns
-    critical_patterns = [
-        'deploy', 'release', 'publish', 'build', 'test', 'security', 'audit',
-        'lint', 'check', 'verify', 'validate', 'sign', 'push', 'production'
-    ]
-
-    for job_name, job in jobs.items():
-        # Check if job is critical
-        is_critical = any(pattern in job_name.lower() for pattern in critical_patterns)
-
-        # Check for continue-on-error at job level
-        if job.get("continue-on-error", False):
-            if is_critical:
-                issues.append({
-                    "type": "continue_on_error_critical_job",
-                    "severity": "medium",
-                    "message": f"Job '{job_name}' is a critical job but has continue-on-error enabled. Failures may be silently ignored.",
-                    "job": job_name,
-                    "evidence": {
-                        "job": job_name,
-                        "continue_on_error": True,
-                        "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/continue_on_error_critical_job"
-                    },
-                    "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/continue_on_error_critical_job"
-                })
-
-        # Check for continue-on-error at step level in critical jobs
-        if is_critical:
-            steps = job.get("steps", [])
-            for step in steps:
-                if step.get("continue-on-error", False):
-                    step_name = step.get("name", "unnamed")
-                    # Check if step is critical
-                    is_critical_step = any(pattern in step_name.lower() for pattern in critical_patterns)
-                    if is_critical_step:
-                        issues.append({
-                            "type": "continue_on_error_critical_job",
-                            "severity": "medium",
-                            "message": f"Critical step '{step_name}' in job '{job_name}' has continue-on-error enabled. Failures may be silently ignored.",
-                            "job": job_name,
-                            "step": step_name,
-                            "evidence": {
-                                "job": job_name,
-                                "step": step_name,
-                                "continue_on_error": True,
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/continue_on_error_critical_job"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/continue_on_error_critical_job"
-                        })
-
-    return issues
-
-
-def check_excessive_write_permissions(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for write-scoped tokens on jobs that look read-only (test/lint/scan...).
-
-    Uses each job's *effective* permissions: job-level ``permissions`` replace
-    the workflow-level block, so a read-only job in a workflow that grants
-    write elsewhere is not reported.
-    """
-    issues = []
-    read_only_operations = ('test', 'lint', 'check', 'validate', 'scan', 'audit', 'analyze', 'verify')
-    write_operations = ('deploy', 'release', 'publish', 'push', 'tag', 'merge', 'commit', 'label', 'comment', 'update', 'bump', 'sync')
-
-    jobs = workflow.get("jobs", {})
-    for job_name, job in jobs.items():
-        if not isinstance(job, dict):
-            continue
-        name_lower = f"{job_name} {job.get('name', '')}".lower()
-        if not any(op in name_lower for op in read_only_operations):
-            continue
-        if any(op in name_lower for op in write_operations):
-            continue
-        permissions = _effective_permissions(workflow, job)
-        if not _permissions_include_write(permissions):
-            continue
-        scope = "job" if "permissions" in job else "workflow"
-        issues.append({
-            "type": "excessive_write_permissions",
-            "severity": "medium",
-            "message": f"Job '{job_name}' appears to be read-only but its GITHUB_TOKEN has write permissions (set at the {scope} level). Grant write only to jobs that need it.",
-            "job": job_name,
-            "evidence": {
-                "job": job_name,
-                "permissions": permissions,
-                "scope": scope,
-                "vulnerability": "For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/excessive_write_permissions"
-            },
-            "recommendation": "For mitigation steps, visit: https://actsense.dev/vulnerabilities/excessive_write_permissions"
-        })
-
-    return issues
-
-
-def check_artifact_retention(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for artifact retention settings."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    for job_name, job in jobs.items():
-        steps = job.get("steps", [])
-        for step in steps:
-            uses = step.get("uses", "")
-            if "actions/upload-artifact" in uses:
-                with_params = step.get("with") if isinstance(step.get("with"), dict) else {}
-                retention_days = with_params.get("retention-days")
-                try:
-                    retention_value = int(str(retention_days).strip())
-                except (TypeError, ValueError):
-                    continue  # unset, or an expression resolved at runtime
-                if retention_value > 90:
-                    issues.append({
-                        "type": "long_artifact_retention",
-                        "severity": "low",
-                        "message": f"Job '{job_name}' has artifact retention > 90 days ({retention_days} days). This may violate data retention policies.",
-                        "job": job_name,
-                        "retention-days": retention_days,
-                        "evidence": {
-                            "job": job_name,
-                            "retention_days": retention_days,
-                            "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/long_artifact_retention"
-                        },
-                        "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/long_artifact_retention"
-                    })
-
-    return issues
-
-
 def check_matrix_strategy(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Check for unsafe matrix strategy usage."""
     issues = []
@@ -3342,39 +2781,6 @@ def check_workflow_dispatch_inputs(workflow: Dict[str, Any]) -> List[Dict[str, A
                         },
                         "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/unvalidated_workflow_input"
                     })
-
-    return issues
-
-
-def check_environment_secrets(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for environment secrets usage patterns."""
-    issues = []
-
-    jobs = workflow.get("jobs", {})
-
-    for job_name, job in jobs.items():
-        environment = job.get("environment", "")
-        if environment:
-            # Check if environment is used with secrets
-            if isinstance(environment, dict):
-                env_name = environment.get("name", "")
-                if env_name:
-                    # Check if secrets are accessed in this job
-                    job_str = str(job)
-                    if "secrets." in job_str:
-                        issues.append({
-                            "type": "environment_with_secrets",
-                            "severity": "medium",
-                            "message": f"Job '{job_name}' uses environment '{env_name}' with secrets. Ensure environment protection rules are configured.",
-                            "job": job_name,
-                            "environment": env_name,
-                            "evidence": {
-                                "job": job_name,
-                                "environment": env_name,
-                                "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/environment_with_secrets"
-                            },
-                            "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/environment_with_secrets"
-                        })
 
     return issues
 

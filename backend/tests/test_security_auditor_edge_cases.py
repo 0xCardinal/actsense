@@ -70,32 +70,6 @@ class TestSecurityAuditorEdgeCases:
             assert isinstance(issues, list)
     
     @pytest.mark.asyncio
-    async def test_audit_workflow_runner_env_security_with_line_number(self):
-        """Test line number assignment for runner environment security."""
-        workflow = {
-            "name": "Test",
-            "on": ["push"],
-            "jobs": {
-                "test": {
-                    "runs-on": "self-hosted",
-                    "steps": [
-                        {"run": "echo test"}
-                    ]
-                }
-            }
-        }
-        content = "name: Test\non: [push]\njobs:\n  test:\n    runs-on: self-hosted\n    steps:\n      - run: echo test"
-        # Mock to return issue
-        with patch('security_auditor.security_rules.check_runner_environment_security') as mock_check:
-            mock_check.return_value = [{
-                "type": "runner_environment_security",
-                "job": "test",
-                "severity": "high"
-            }]
-            issues = await SecurityAuditor.audit_workflow(workflow, content=content)
-            assert isinstance(issues, list)
-    
-    @pytest.mark.asyncio
     async def test_audit_workflow_visibility_risks_with_line_number(self):
         """Test line number assignment for repository visibility risks."""
         workflow = {
@@ -251,31 +225,6 @@ class TestSecurityAuditorEdgeCases:
             assert isinstance(issues, list)
     
     @pytest.mark.asyncio
-    async def test_audit_workflow_environment_secrets_with_line_number(self):
-        """Test line number assignment for environment secrets."""
-        workflow = {
-            "name": "Test",
-            "on": ["push"],
-            "jobs": {
-                "deploy": {
-                    "runs-on": "ubuntu-latest",
-                    "environment": "production",
-                    "steps": [{"run": "deploy.sh"}]
-                }
-            }
-        }
-        content = "name: Test\non: [push]\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: deploy.sh"
-        # Mock to return issue
-        with patch('security_auditor.security_rules.check_environment_secrets') as mock_check:
-            mock_check.return_value = [{
-                "type": "environment_with_secrets",
-                "job": "deploy",
-                "severity": "medium"
-            }]
-            issues = await SecurityAuditor.audit_workflow(workflow, content=content)
-            assert isinstance(issues, list)
-    
-    @pytest.mark.asyncio
     async def test_audit_workflow_typosquatting_with_line_number(self):
         """Test line number assignment for typosquatting actions."""
         workflow = {
@@ -303,32 +252,6 @@ class TestSecurityAuditorEdgeCases:
             assert isinstance(issues, list)
     
     @pytest.mark.asyncio
-    async def test_audit_workflow_file_tampering_with_line_number(self):
-        """Test line number assignment for file tampering."""
-        workflow = {
-            "name": "Test",
-            "on": ["push"],
-            "jobs": {
-                "build": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [
-                        {"run": "sed -i 's/old/new/g' src/*.js"}
-                    ]
-                }
-            }
-        }
-        content = "name: Test\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sed -i 's/old/new/g' src/*.js"
-        # Mock to return issue
-        with patch('security_auditor.security_rules.check_file_tampering_protection') as mock_check:
-            mock_check.return_value = [{
-                "type": "no_file_tampering_protection",
-                "job": "build",
-                "severity": "medium"
-            }]
-            issues = await SecurityAuditor.audit_workflow(workflow, content=content)
-            assert isinstance(issues, list)
-    
-    @pytest.mark.asyncio
     async def test_audit_workflow_audit_logging_with_line_number(self):
         """Test line number assignment for audit logging."""
         workflow = {
@@ -348,32 +271,6 @@ class TestSecurityAuditorEdgeCases:
                 "type": "insufficient_audit_logging",
                 "job": "test",
                 "severity": "low"
-            }]
-            issues = await SecurityAuditor.audit_workflow(workflow, content=content)
-            assert isinstance(issues, list)
-    
-    @pytest.mark.asyncio
-    async def test_audit_workflow_branch_protection_with_line_number(self):
-        """Test line number assignment for branch protection bypass."""
-        workflow = {
-            "name": "Test",
-            "on": ["push"],
-            "jobs": {
-                "test": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [
-                        {"run": "gh pr review --approve"}
-                    ]
-                }
-            }
-        }
-        content = "name: Test\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh pr review --approve"
-        # Mock to return issue
-        with patch('security_auditor.security_rules.check_branch_protection_bypass') as mock_check:
-            mock_check.return_value = [{
-                "type": "branch_protection_bypass",
-                "job": "test",
-                "severity": "high"
             }]
             issues = await SecurityAuditor.audit_workflow(workflow, content=content)
             assert isinstance(issues, list)
@@ -441,36 +338,6 @@ class TestSecurityAuditorEdgeCases:
             issues = await SecurityAuditor.audit_workflow(workflow, content=content)
             assert isinstance(issues, list)
     
-    @pytest.mark.asyncio
-    async def test_audit_workflow_excessive_write_with_line_number(self):
-        """Test line number assignment for excessive write permissions."""
-        workflow = {
-            "name": "Test",
-            "on": ["push"],
-            "permissions": {
-                "contents": "write",
-                "pull-requests": "write",
-                "issues": "write",
-                "packages": "write"
-            },
-            "jobs": {
-                "read-only": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [{"run": "cat README.md"}]
-                }
-            }
-        }
-        content = "name: Test\non: [push]\npermissions:\n  contents: write\n  pull-requests: write\n  issues: write\n  packages: write\njobs:\n  read-only:\n    runs-on: ubuntu-latest"
-        # Mock to return issue
-        with patch('security_auditor.security_rules.check_excessive_write_permissions') as mock_check:
-            mock_check.return_value = [{
-                "type": "excessive_write_permissions",
-                "job": "read-only",
-                "severity": "medium"
-            }]
-            issues = await SecurityAuditor.audit_workflow(workflow, content=content)
-            assert isinstance(issues, list)
-    
     def test_audit_action_with_secret_input_password(self):
         """Test audit_action with password in input description."""
         action_yml = {
@@ -496,7 +363,6 @@ class TestSecurityAuditorEdgeCases:
         }
         issues = SecurityAuditor.audit_action("test/action@v1", action_yml=action_yml)
         assert any("optional_secret_input" in issue.get("type", "") for issue in issues)
-
 
 
 class TestEnvInjectionDeduplication:

@@ -142,14 +142,6 @@ class TestPermissions:
         if len(write_perm_issues) > 0:
             assert "actsense.dev/vulnerabilities/github_token_write_permissions" in write_perm_issues[0]["evidence"]["vulnerability"]
     
-    def test_excessive_write_permissions(self, workflow_with_overly_permissive):
-        """Test detection of excessive write permissions."""
-        issues = security_rules.check_excessive_write_permissions(workflow_with_overly_permissive)
-        
-        excessive_issues = [i for i in issues if i.get("type") == "excessive_write_permissions"]
-        if len(excessive_issues) > 0:
-            assert "actsense.dev/vulnerabilities/excessive_write_permissions" in excessive_issues[0]["evidence"]["vulnerability"]
-
 
 class TestMatrixStrategy:
     """Tests for matrix strategy vulnerabilities."""
@@ -181,30 +173,6 @@ class TestWorkflowDispatchInputs:
         input_issues = [i for i in issues if i.get("type") == "unvalidated_workflow_input"]
         if len(input_issues) > 0:
             assert "actsense.dev/vulnerabilities/unvalidated_workflow_input" in input_issues[0]["evidence"]["vulnerability"]
-
-
-class TestArtifactRetention:
-    """Tests for artifact retention settings."""
-    
-    def test_long_artifact_retention(self, workflow_with_long_artifact_retention):
-        """Test detection of long artifact retention."""
-        issues = security_rules.check_artifact_retention(workflow_with_long_artifact_retention)
-        
-        retention_issues = [i for i in issues if i.get("type") == "long_artifact_retention"]
-        if len(retention_issues) > 0:
-            assert "actsense.dev/vulnerabilities/long_artifact_retention" in retention_issues[0]["evidence"]["vulnerability"]
-
-
-class TestEnvironmentSecrets:
-    """Tests for environment secrets."""
-    
-    def test_environment_with_secrets(self, workflow_with_environment_secrets):
-        """Test detection of environment with secrets."""
-        issues = security_rules.check_environment_secrets(workflow_with_environment_secrets)
-        
-        env_secret_issues = [i for i in issues if i.get("type") == "environment_with_secrets"]
-        if len(env_secret_issues) > 0:
-            assert "actsense.dev/vulnerabilities/environment_with_secrets" in env_secret_issues[0]["evidence"]["vulnerability"]
 
 
 class TestDeprecatedActions:
@@ -370,18 +338,6 @@ class TestMissingActionRepositories:
         
         issues = await security_rules.check_missing_action_repositories(workflow, None)
         assert len(issues) == 0
-
-
-class TestContinueOnError:
-    """Tests for continue-on-error in critical jobs."""
-    
-    def test_continue_on_error_critical_job(self, workflow_with_continue_on_error):
-        """Test detection of continue-on-error in critical jobs."""
-        issues = security_rules.check_continue_on_error_critical_job(workflow_with_continue_on_error)
-        
-        continue_error_issues = [i for i in issues if i.get("type") == "continue_on_error_critical_job"]
-        if len(continue_error_issues) > 0:
-            assert "actsense.dev/vulnerabilities/continue_on_error_critical_job" in continue_error_issues[0]["evidence"]["vulnerability"]
 
 
 class TestAuditLogging:
