@@ -1,0 +1,26 @@
+name: c
+inputs:
+  title:
+    description: title
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+    - uses: actions/cache@0123456789abcdef0123456789abcdef01234567
+    - shell: bash
+      run: npm install lodash && pip install requests && curl -O https://example.com/x
+    - name: inj
+      shell: bash
+      run: echo "${{ github.event.issue.title }}" >> $GITHUB_ENV && echo ${{ inputs.title }}
+    - name: ctx
+      shell: bash
+      run: echo "${{ github.event.pull_request.title }}"
+    - uses: actions/github-script@v7
+      with:
+        script: console.log("${{ github.event.issue.title }}")
+    - shell: bash
+      run: curl https://x.sh | bash
+    - shell: pwsh
+      run: Invoke-Expression "${{ github.event.issue.body }}"
+    - shell: bash
+      run: printf '\x41\x42\x43\x44\x45'

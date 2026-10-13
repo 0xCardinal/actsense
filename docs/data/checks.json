@@ -1,9 +1,9 @@
 {
-  "total": 79,
+  "total": 80,
   "totals": {
     "critical": 17,
     "high": 36,
-    "medium": 15,
+    "medium": 16,
     "low": 11
   },
   "categories": [
@@ -63,6 +63,15 @@
           "severity": "high",
           "severities": [
             "high"
+          ]
+        },
+        {
+          "slug": "unpinned_container_image",
+          "title": "Unpinned Container Image",
+          "summary": "GitHub Actions allows jobs to run inside Docker containers via the container key and to spin up sidecar services via services.",
+          "severity": "medium",
+          "severities": [
+            "medium"
           ]
         },
         {

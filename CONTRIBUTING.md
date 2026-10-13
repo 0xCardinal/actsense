@@ -10,14 +10,13 @@ actsense/
 │   ├── main.py                 # FastAPI application
 │   ├── github_client.py        # GitHub API client
 │   ├── workflow_parser.py       # YAML parsing
-│   ├── security_auditor.py     # Runs the security checks
+│   ├── security_auditor.py     # Runs the registered rules
 │   ├── rules/
 │   │   ├── registry.py         # Rule declaration, discovery and runner
 │   │   ├── lines.py            # Line-number lookup for issues
-│   │   ├── github_actions/
-│   │   │   ├── checks/         # One file per issue type
-│   │   │   └── helpers/        # Shared helpers for the checks
-│   │   └── security.py         # Checks not yet moved into github_actions/checks/
+│   │   └── github_actions/
+│   │       ├── checks/         # One file per issue type
+│   │       └── helpers/        # Shared helpers for the checks
 │   ├── graph_builder.py         # Dependency graph builder
 │   ├── repo_cloner.py          # Git repository cloning
 │   ├── analysis_storage.py     # Analysis persistence

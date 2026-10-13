@@ -1,4 +1,5 @@
 """Read the common shapes of a workflow without crashing on malformed YAML."""
+import re
 from typing import Any, Dict
 
 
@@ -64,3 +65,23 @@ def iter_env_scopes(workflow: Dict[str, Any]):
 
 def is_truthy(value: Any) -> bool:
     return value is True or (isinstance(value, str) and value.strip().lower() in ("true", "1", "yes", "on"))
+
+
+def event_inputs(workflow: Dict[str, Any], event: str) -> Dict[str, Any]:
+    """Return the ``inputs`` mapping of workflow_dispatch / workflow_call (never None)."""
+    inputs = on_events(workflow).get(event, {}).get("inputs")
+    return inputs if isinstance(inputs, dict) else {}
+
+
+def input_used_in_run_command(workflow: Dict[str, Any], input_name: str) -> bool:
+    """Return True if ${{ inputs.<input_name> }} is interpolated inside any run: command.
+
+    Direct interpolation of a workflow input into a shell command is the actual
+    code-injection sink. Using the input elsewhere (an ``if:`` condition, an
+    action ``with:`` parameter, an ``env:`` value) is not equivalent, so callers
+    must not treat mere presence of the input anywhere in the workflow as a hit.
+    """
+    pattern = re.compile(
+        r'\$\{\{[^}]*\b(?:github\.event\.)?inputs\.' + re.escape(input_name) + r'\b[^}]*\}\}'
+    )
+    return any(pattern.search(run) for _, _, run in iter_run_steps(workflow))

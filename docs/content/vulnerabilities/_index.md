@@ -22,6 +22,7 @@ This section documents all security vulnerabilities detected by actsense. Each v
 - [Older Action Version](/vulnerabilities/older_action_version/)
 - [Inconsistent Action Version](/vulnerabilities/inconsistent_action_version/)
 - [Unpinnable Docker Image](/vulnerabilities/unpinnable_docker_image/)
+- [Unpinned Container Image](/vulnerabilities/unpinned_container_image/)
 - [Unpinnable Composite Subaction](/vulnerabilities/unpinnable_composite_subaction/)
 - [Unpinnable JavaScript Action](/vulnerabilities/unpinned_javascript_resources/)
 

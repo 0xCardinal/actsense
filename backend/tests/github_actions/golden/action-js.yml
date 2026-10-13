@@ -1,0 +1,10 @@
+name: js
+inputs:
+  api-key:
+    description: The secret API key
+  token:
+    description: GitHub token
+    default: ${{ github.token }}
+runs:
+  using: node16
+  main: index.js

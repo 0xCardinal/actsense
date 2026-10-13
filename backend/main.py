@@ -567,7 +567,7 @@ async def audit_repository(
 
         _log("Checking version consistency across workflows")
         if len(workflow_actions_data) > 1:
-            inconsistency_issues = auditor.check_inconsistent_action_versions(workflow_actions_data)
+            inconsistency_issues = auditor.audit_repository(workflow_actions_data)
             if inconsistency_issues:
                 graph.add_issues_to_node(repo_node_id, inconsistency_issues)
     finally:

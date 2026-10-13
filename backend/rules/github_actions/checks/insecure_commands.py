@@ -7,6 +7,7 @@ writing to ``$GITHUB_ENV``/``$GITHUB_PATH``.
 """
 import re
 
+from rules.github_actions.helpers.actions import check_composite_steps
 from rules.github_actions.helpers.workflow import is_truthy, iter_env_scopes, iter_run_steps
 from rules.registry import Rule
 
@@ -47,3 +48,8 @@ def check(workflow):
             ))
 
     return issues
+
+
+@RULE.action_check
+def check_composite(action_yml, action_ref):
+    return check_composite_steps(check, action_yml, action_ref)

@@ -37,26 +37,22 @@ This document provides comprehensive information for AI agents working with the 
 
 All code in this project is **manually written**, not auto-generated. The architecture follows these patterns:
 
-1. **Rules Module Pattern**: Security checks are implemented in `backend/rules/security.py`
-2. **Facade Pattern**: `backend/security_auditor.py` provides a facade that delegates to the rules module
-3. **Separation of Concerns**: 
-   - Rules contain the actual check logic
-   - SecurityAuditor provides a clean API and orchestrates checks
-   - Tests verify both layers independently
+1. **One rule per file**: each check is `backend/rules/<platform>/checks/<issue_type>.py`, named after the issue type it reports
+2. **Self-registering rules**: `backend/rules/registry.py` discovers every rule; nothing lists them by hand
+3. **Thin runner**: `backend/security_auditor.py` normalizes input and runs the registered rules for a workflow, an action or a repository
 
 ### Project Structure
 
 ```
 backend/
 ├── main.py                 # FastAPI application entry point
-├── security_auditor.py     # Runs the checks over a workflow or action
+├── security_auditor.py     # Runs the registered rules over a workflow, action or repository
 ├── rules/
 │   ├── registry.py         # Rule declaration, discovery and runner (platform-agnostic)
 │   ├── lines.py            # Line-number lookup for issues
 │   ├── github_actions/
 │   │   ├── checks/         # One file per issue type (e.g. secrets_inherit.py)
 │   │   └── helpers/        # Shared helpers for the checks
-│   └── security.py         # Checks not yet moved into github_actions/checks/
 ├── github_client.py        # GitHub API client
 ├── workflow_parser.py      # YAML parsing and action extraction
 ├── graph_builder.py        # Dependency graph construction
@@ -66,10 +62,11 @@ backend/
 ├── config.yaml             # Configuration file (trusted action publishers)
 └── tests/                  # Comprehensive test suite
     ├── conftest.py         # Pytest fixtures
-    ├── test_security_rules.py    # Tests for rules module
-    ├── test_best_practices.py     # Tests for best practices
-    ├── test_security_auditor.py   # Integration tests for facade
-    ├── github_actions/checks/     # test_<issue_type>.py per rule, plus test_registry.py
+    ├── test_security_auditor.py   # Integration tests for the runner
+    ├── github_actions/
+    │   ├── checks/                # test_<issue_type>.py per rule, plus test_registry.py
+    │   ├── golden/                # sample workflows/actions and every finding they produce
+    │   └── test_golden.py
     └── ...
 
 frontend/
@@ -114,27 +111,17 @@ docs/
   - `get_latest_tag_commit_date()` - Get latest tag's commit date
   - `parse_action_reference()` - Parse action references
 
-#### `security_auditor.py` (Facade)
-- Main methods:
-  - `audit_workflow()` - Audit a workflow file (async). Runs the remaining `rules/security.py` checks by hand, then every registered rule via `run_workflow_rules()`
-  - `audit_action()` - Audit a single action
-  - `check_*()` methods delegate to `rules.security` for checks that have not moved to `rules/github_actions/checks/` yet
+#### `security_auditor.py`
+- `audit_workflow()` - Audit a workflow file (async). Normalizes malformed YAML shapes, then runs every workflow rule, grouped by category for progress logging
+- `audit_action()` - Audit an action reference, its `action.yml`, entry-point source and Dockerfile (sync)
+- `audit_repository()` - Checks that span all of a repository's workflows, such as inconsistent action versions (sync)
 
 #### `rules/registry.py` and `rules/github_actions/checks/`
-- Each `rules/github_actions/checks/<issue_type>.py` declares a `Rule(id, severity, category, locate)` and registers its `check` function with `@RULE.check`
+- Each `rules/github_actions/checks/<issue_type>.py` declares a `Rule(...)` and registers its check functions with `@RULE.check` (workflow), `@RULE.action_check` (`action.yml`) or `@RULE.repository_check` (all workflows)
 - The registry imports every module in `rules/github_actions/checks/` and runs them in id order; there is no list to edit
-- `check` asks for its inputs by parameter name (`workflow`, `content`, `client`, `current_repo`, `is_public_repo`) and may be async
-- `RULE.issue(...)` builds the issue dict with the actsense.dev links; `locate` gives the strings used to find its line number
-- Checks are moving out of `rules/security.py` into this layout one at a time
-
-#### `rules/security.py` (Implementation)
-- Security checks not yet moved into `rules/github_actions/checks/`
-- Each check function:
-  - Takes workflow/action data as input
-  - Returns list of issue dictionaries
-  - Each issue includes: type, severity, message, evidence, recommendation
-  - Evidence includes link to actsense.dev documentation
-- Functions are organized by category (secrets, permissions, injection, etc.)
+- Check functions ask for their inputs by parameter name (see `SCOPES` in the registry) and may be async
+- `RULE.issue(...)` builds the issue dict with the actsense.dev links; `locate` (or `@RULE.line_finder`) finds a workflow issue's line number
+- `rules/github_actions/helpers/` holds the shared parsing: `workflow.py`, `actions.py`, `injection.py`, `packages.py`, `permissions.py`, `runners.py`, `secrets.py`, `shell.py`
 
 #### `workflow_parser.py`
 - YAML parsing and extraction
@@ -341,9 +328,12 @@ def check(workflow):
     return issues
 ```
 
-- `check` asks for what it needs by parameter name: `workflow`, `content` (raw YAML), `client` (`GitHubClient` or `None`), `current_repo`, `is_public_repo`. It may be `async`.
+- `check` asks for what it needs by parameter name: `workflow`, `content` (raw YAML), `client` (`GitHubClient` or `None`), `current_repo`, `is_public_repo`. Give the optional ones a default (`client=None`) so tests can call it directly. It may be `async`.
+- Checks of an action use `@RULE.action_check` and take `action_ref`, `action_yml`, `action_content`, `dockerfile_content`. A rule that should also run over a composite action's steps registers `check_composite_steps(check, action_yml, action_ref)` as its action check. Repository-wide checks use `@RULE.repository_check` and take `workflow_actions`.
 - `RULE.issue()` sets `type` and `severity` and adds the actsense.dev links to `evidence["vulnerability"]` and `recommendation`. Extra keyword arguments (`job`, `step`, `action`, ...) become top-level issue fields.
-- Shared parsing goes in `rules/github_actions/helpers/`: `workflow.py` (`on_events`, `iter_jobs`, `iter_steps`, `iter_run_steps`, `iter_env_scopes`), `runners.py`, `permissions.py` and `shell.py`. Use them so malformed YAML cannot crash the rule.
+- A rule whose severity depends on the finding declares the others with `severities=(...)` and passes `severity=` to `RULE.issue()`. A rule that reports several issue types under one docs page declares them with `types=(...)` and passes `type=`.
+- When a list of search strings cannot find the line, register `@RULE.line_finder def find_line(issue, content)`. Mark checks that wait on a subprocess `blocking=True` so they run in a worker thread.
+- Shared parsing goes in `rules/github_actions/helpers/` (`iter_jobs`, `iter_steps`, `iter_run_steps`, `on_events`, `composite_workflow`, `risky_contexts_in`, ...). Use them so malformed YAML cannot crash the rule.
 
 #### Step 2: Write tests
 
@@ -444,7 +434,7 @@ Add a `- [Title](/vulnerabilities/your_vulnerability_type/)` line under the righ
 python3 docs/scripts/build_checks_data.py
 ```
 
-It reads categories from `_index.md`, titles and summaries from each check page, and severities from the backend rules, and writes `docs/data/checks.json`. If a rule's severity is computed at runtime, add it to `DYNAMIC_SEVERITIES` in the script (it fails loudly otherwise).
+It reads categories from `_index.md`, titles and summaries from each check page, and severities from each rule's `Rule(...)` declaration (`severity` plus `severities`), and writes `docs/data/checks.json`.
 
 #### Step 4: Build Documentation
 
@@ -485,9 +475,10 @@ The frontend automatically links to documentation based on issue type. The `Issu
 Tests are organized in `backend/tests/`:
 
 - `conftest.py` - Pytest fixtures for creating test workflows
-- `test_security_rules.py` - Tests for security vulnerability checks
-- `test_best_practices.py` - Tests for best practice checks
-- `test_security_auditor.py` - Integration tests for SecurityAuditor facade
+- `github_actions/checks/test_<issue_type>.py` - Tests for one rule each
+- `github_actions/checks/test_registry.py` - Invariants every rule must meet (docs page, test file, category, no crash on malformed YAML)
+- `github_actions/test_golden.py` - Every finding for the samples in `github_actions/golden/`, compared with `golden/expected.json`. After an intended change in what a rule reports, regenerate it with `UPDATE_GOLDEN=1 uv run pytest tests/github_actions/test_golden.py` and review the diff
+- `test_security_auditor.py` - Integration tests for the runner
 - `test_*.py` - Tests for other modules
 
 ### Running Tests
@@ -519,14 +510,15 @@ The test suite covers:
 Example test structure:
 
 ```python
-class TestYourCheck:
-    def test_vulnerability_detected(self, workflow_fixture):
-        issues = security_rules.check_your_check(workflow_fixture)
-        assert len([i for i in issues if i["type"] == "your_type"]) > 0
-    
-    def test_no_vulnerability(self, safe_workflow_fixture):
-        issues = security_rules.check_your_check(safe_workflow_fixture)
-        assert len([i for i in issues if i["type"] == "your_type"]) == 0
+from rules.github_actions.checks.your_type import check
+
+
+def test_vulnerability_detected(workflow_fixture):
+    assert [i["type"] for i in check(workflow_fixture)] == ["your_type"]
+
+
+def test_no_vulnerability(safe_workflow_fixture):
+    assert check(safe_workflow_fixture) == []
 ```
 
 ## Documentation System
@@ -582,7 +574,7 @@ Output goes to `docs/public/` directory.
 4. Workflows parsed using `WorkflowParser`
 5. Actions extracted from workflows
 6. Security checks run via `SecurityAuditor.audit_workflow()`:
-   - Orchestrates all checks from `rules/security.py`
+   - Runs every registered workflow rule from `rules/github_actions/checks/`
    - Handles async checks (GitHub API calls)
    - Adds line numbers to issues when content available
 7. Dependency graph built using `GraphBuilder`
@@ -593,7 +585,7 @@ Output goes to `docs/public/` directory.
 ### Version Checking Flow
 
 1. During workflow audit, actions collected
-2. `check_older_action_versions()` called (async)
+2. The `older_action_version` rule runs (async)
 3. For each action with version tag:
    - Fetch latest tag from GitHub API
    - Compare versions semantically
@@ -603,7 +595,7 @@ Output goes to `docs/public/` directory.
    - Compare to latest tag's commit date
    - Flag if >1 year old
 5. After all workflows processed:
-   - `check_inconsistent_action_versions()` called
+   - `SecurityAuditor.audit_repository()` runs the `inconsistent_action_version` rule
    - Detects version inconsistencies
    - Creates repository-level issues
 
@@ -701,15 +693,16 @@ if current_version < latest_version:
 
 ### Finding Line Numbers
 ```python
-line_num = security_rules._find_line_number(content, "search_term", context)
-if line_num:
-    issue["line_number"] = line_num
+from rules.lines import find_line_number
+
+line_num = find_line_number(content, "search_term", context)
 ```
 
 ## File Locations
 
-- **Security check implementations**: `backend/rules/security.py`
-- **Security check facade**: `backend/security_auditor.py`
+- **Security check implementations**: `backend/rules/github_actions/checks/` (one file per issue type)
+- **Rule registry**: `backend/rules/registry.py`
+- **Security check runner**: `backend/security_auditor.py`
 - **GitHub API client**: `backend/github_client.py`
 - **Workflow parsing**: `backend/workflow_parser.py`
 - **Main API**: `backend/main.py`
@@ -722,7 +715,7 @@ if line_num:
 
 ## Key Design Decisions
 
-1. **Facade Pattern**: SecurityAuditor provides clean API, rules module contains implementation
+1. **Rule registry**: each check is a self-registering rule in its own file; SecurityAuditor only runs them
 2. **Async version checking**: Version checks require GitHub API calls, so they're async
 3. **Repository-level issues**: Inconsistency checks span multiple workflows, so attached to repo node
 4. **Fallback heuristics**: When API calls fail, use heuristics (e.g., flag v1/v2 as potentially outdated)
@@ -730,7 +723,7 @@ if line_num:
 6. **Commit date comparison**: For hashes, compares commit dates rather than trying to determine version
 7. **Evidence-based issues**: All issues include evidence dict with link to actsense.dev documentation
 8. **Line number tracking**: Issues include line numbers when workflow content is available
-9. **Modular rules**: Each check is a separate function, easy to test and maintain
+9. **Modular rules**: Each issue type is a separate file with its own tests and docs page
 10. **Documentation-driven**: Each vulnerability has comprehensive markdown documentation
 
 ## Testing Considerations

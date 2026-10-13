@@ -6,8 +6,8 @@ Sources of truth:
     "### Category" headings and their "- [Title](/vulnerabilities/slug/)" lists)
   * title and summary      -> each check's own page (H1 and the first sentence
     of its "## Description" section)
-  * severities             -> the backend rules (every severity a rule can emit,
-                              and the severity each backend/rules/checks module declares)
+  * severities             -> each rule's Rule(...) declaration in
+                              backend/rules/<platform>/checks (severity plus severities)
 
 Run after adding or changing a check:
 
@@ -20,39 +20,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 VULN_DIR = ROOT / "docs" / "content" / "vulnerabilities"
 OUT = ROOT / "docs" / "data" / "checks.json"
-RULE_SOURCES = [
-    ROOT / "backend" / "rules" / "security.py",
-    ROOT / "backend" / "security_auditor.py",
-    ROOT / "backend" / "main.py",
-]
 CHECKS_DIRS = sorted((ROOT / "backend" / "rules").glob("*/checks"))
+# Issues raised while building the dependency graph rather than by a rule.
+GRAPH_SOURCES = [ROOT / "backend" / "main.py"]
 SEVERITY_ORDER = ["critical", "high", "medium", "low"]
-
-# Severities that are computed at runtime (or emitted under a sibling type)
-# and therefore not visible to the literal "type"/"severity" scan below.
-DYNAMIC_SEVERITIES = {
-    "artifact_exposure_risk": {"critical", "high", "low"},
-    "unsafe_checkout": {"high", "medium"},
-    "insecure_pull_request_target": {"critical", "high"},
-    "long_term_cloud_credentials": {"high"},  # long_term_{aws,azure,gcp}_credentials
-    "obfuscation_detection": {"critical", "high", "medium"},
-    "trufflehog_secret_detected": {"critical", "high"},
-    "untrusted_action_source": {"high", "medium"},
-}
+RULE_DECLARATION = re.compile(r"^RULE = Rule\((.*?)^\)", re.S | re.M)
 
 
 def emitted_severities() -> dict:
+    """Every severity each check can report, from its Rule(...) declaration."""
     found: dict = {}
-    pattern = re.compile(r'"type":\s*"([a-z0-9_]+)",\s*\n\s*"severity":\s*"([a-z]+)"')
-    for path in RULE_SOURCES:
-        for rule_type, severity in pattern.findall(path.read_text()):
+    for path in (f for d in CHECKS_DIRS for f in sorted(d.glob("*.py"))):
+        match = RULE_DECLARATION.search(path.read_text())
+        if not match:
+            continue
+        declaration = match.group(1)
+        rule_id = re.search(r'\bid="([a-z0-9_]+)"', declaration).group(1)
+        severities = {re.search(r'\bseverity="([a-z]+)"', declaration).group(1)}
+        extra = re.search(r"\bseverities=\(([^)]*)\)", declaration)
+        if extra:
+            severities.update(re.findall(r'"([a-z]+)"', extra.group(1)))
+        found.setdefault(rule_id, set()).update(severities)
+    literal = re.compile(r'"type":\s*"([a-z0-9_]+)",\s*\n\s*"severity":\s*"([a-z]+)"')
+    for path in GRAPH_SOURCES:
+        for rule_type, severity in literal.findall(path.read_text()):
             found.setdefault(rule_type, set()).add(severity)
-    declared = re.compile(r'\bid="([a-z0-9_]+)",\s*\n\s*severity="([a-z]+)"')
-    for path in (f for d in CHECKS_DIRS for f in d.glob("*.py")):
-        for rule_type, severity in declared.findall(path.read_text()):
-            found.setdefault(rule_type, set()).add(severity)
-    for rule_type, severities in DYNAMIC_SEVERITIES.items():
-        found.setdefault(rule_type, set()).update(severities)
     return found
 
 
@@ -87,7 +79,7 @@ def main() -> None:
             h1 = re.search(r"^# (.+)$", page, re.M)
             sev = sorted(severities.get(slug, set()), key=SEVERITY_ORDER.index)
             if not sev:
-                raise SystemExit(f"No severity found for {slug}; add it to DYNAMIC_SEVERITIES")
+                raise SystemExit(f"No severity found for {slug}; is there a rule with that id?")
             checks.append({
                 "slug": slug,
                 "title": h1.group(1).strip() if h1 else title,
