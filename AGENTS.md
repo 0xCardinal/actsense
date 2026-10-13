@@ -49,9 +49,14 @@ All code in this project is **manually written**, not auto-generated. The archit
 ```
 backend/
 ├── main.py                 # FastAPI application entry point
-├── security_auditor.py     # Facade for security checks (delegates to rules)
+├── security_auditor.py     # Runs the checks over a workflow or action
 ├── rules/
-│   └── security.py         # Actual security check implementations (65+ checks)
+│   ├── registry.py         # Rule declaration, discovery and runner (platform-agnostic)
+│   ├── lines.py            # Line-number lookup for issues
+│   ├── github_actions/
+│   │   ├── checks/         # One file per issue type (e.g. secrets_inherit.py)
+│   │   └── helpers/        # Shared helpers for the checks
+│   └── security.py         # Checks not yet moved into github_actions/checks/
 ├── github_client.py        # GitHub API client
 ├── workflow_parser.py      # YAML parsing and action extraction
 ├── graph_builder.py        # Dependency graph construction
@@ -64,6 +69,7 @@ backend/
     ├── test_security_rules.py    # Tests for rules module
     ├── test_best_practices.py     # Tests for best practices
     ├── test_security_auditor.py   # Integration tests for facade
+    ├── github_actions/checks/     # test_<issue_type>.py per rule, plus test_registry.py
     └── ...
 
 frontend/
@@ -109,17 +115,20 @@ docs/
   - `parse_action_reference()` - Parse action references
 
 #### `security_auditor.py` (Facade)
-- **Facade pattern** that delegates to `rules/security.py`
-- Provides clean API for security checks
 - Main methods:
-  - `audit_workflow()` - Audit a workflow file (async, orchestrates all checks)
+  - `audit_workflow()` - Audit a workflow file (async). Runs the remaining `rules/security.py` checks by hand, then every registered rule via `run_workflow_rules()`
   - `audit_action()` - Audit a single action
-  - All `check_*()` methods delegate to `rules.security` module
-- **Note**: This file contains mostly delegation code. Actual check logic is in `rules/security.py`
+  - `check_*()` methods delegate to `rules.security` for checks that have not moved to `rules/github_actions/checks/` yet
+
+#### `rules/registry.py` and `rules/github_actions/checks/`
+- Each `rules/github_actions/checks/<issue_type>.py` declares a `Rule(id, severity, category, locate)` and registers its `check` function with `@RULE.check`
+- The registry imports every module in `rules/github_actions/checks/` and runs them in id order; there is no list to edit
+- `check` asks for its inputs by parameter name (`workflow`, `content`, `client`, `current_repo`, `is_public_repo`) and may be async
+- `RULE.issue(...)` builds the issue dict with the actsense.dev links; `locate` gives the strings used to find its line number
+- Checks are moving out of `rules/security.py` into this layout one at a time
 
 #### `rules/security.py` (Implementation)
-- **Contains all actual security check implementations**
-- 65+ security check functions
+- Security checks not yet moved into `rules/github_actions/checks/`
 - Each check function:
   - Takes workflow/action data as input
   - Returns list of issue dictionaries
@@ -288,162 +297,81 @@ docs/
 
 ### Complete Workflow
 
-Adding a new security check requires changes in **4 places**:
+A check is one file named after the issue type it reports. That name is shared by its docs page and its test file:
 
-1. **Implement the check in `backend/rules/security.py`**
-2. **Add facade method in `backend/security_auditor.py`**
-3. **Add the check to `audit_workflow()` or `audit_action()`**
-4. **Write tests in `backend/tests/`**
-5. **Create documentation in `docs/content/vulnerabilities/`**
+1. **`backend/rules/github_actions/checks/your_vulnerability_type.py`** - the rule
+2. **`backend/tests/github_actions/checks/test_your_vulnerability_type.py`** - its tests
+3. **`docs/content/vulnerabilities/your_vulnerability_type.md`** - its docs page, listed in `_index.md`
+
+There is nothing to register by hand: the registry picks up every module in `rules/github_actions/checks/`. `tests/github_actions/checks/test_registry.py` fails if a rule has no docs page or test file, or if its `category` does not match the `_index.md` heading it is listed under.
 
 ### Step-by-Step Guide
 
-#### Step 1: Implement Check in `rules/security.py`
+#### Step 1: Write the rule
 
-Add a new function in `backend/rules/security.py`:
+Create `backend/rules/github_actions/checks/your_vulnerability_type.py`:
 
 ```python
-def check_your_new_vulnerability(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for your new security vulnerability."""
+"""One-line summary of the vulnerability.
+
+Why it is dangerous and what an attacker can do with it.
+"""
+from rules.github_actions.helpers.workflow import iter_steps
+from rules.registry import Rule
+
+RULE = Rule(
+    id="your_vulnerability_type",
+    severity="high",                 # critical, high, medium or low
+    category="Workflow Security",    # the "###" heading it is listed under in _index.md
+    locate=["run:"],                 # strings to search for, in order, near the issue's job
+)
+
+
+@RULE.check
+def check(workflow):
     issues = []
-    
-    # Your check logic here
-    jobs = workflow.get("jobs", {})
-    for job_name, job in jobs.items():
-        # Check for vulnerability condition
+    for job_name, step in iter_steps(workflow):
         if vulnerability_condition:
-            issues.append({
-                "type": "your_vulnerability_type",
-                "severity": "high",  # or "critical", "medium", "low"
-                "message": f"Job '{job_name}' has vulnerability X",
-                "job": job_name,
-                "evidence": {
-                    "job": job_name,
-                    "specific_evidence": "...",
-                    "vulnerability": f"For detailed information about this vulnerability, visit: https://actsense.dev/vulnerabilities/your_vulnerability_type"
-                },
-                "recommendation": f"For mitigation steps, visit: https://actsense.dev/vulnerabilities/your_vulnerability_type"
-            })
-    
+            issues.append(RULE.issue(
+                f"Job '{job_name}' has vulnerability X",
+                job=job_name,
+                evidence={"job": job_name, "specific_evidence": "..."},
+                recommendation="How to fix it.",
+            ))
     return issues
 ```
 
-**Key Requirements:**
-- Function must return `List[Dict[str, Any]]`
-- Each issue dict must include:
-  - `type`: Unique identifier (snake_case)
-  - `severity`: "critical", "high", "medium", or "low"
-  - `message`: Human-readable description
-  - `evidence`: Dict with details and link to actsense.dev
-  - `recommendation`: Link to actsense.dev for mitigation
+- `check` asks for what it needs by parameter name: `workflow`, `content` (raw YAML), `client` (`GitHubClient` or `None`), `current_repo`, `is_public_repo`. It may be `async`.
+- `RULE.issue()` sets `type` and `severity` and adds the actsense.dev links to `evidence["vulnerability"]` and `recommendation`. Extra keyword arguments (`job`, `step`, `action`, ...) become top-level issue fields.
+- Shared parsing goes in `rules/github_actions/helpers/` (`on_events`, `iter_jobs`, `iter_steps`, `iter_run_steps`, `iter_env_scopes`, ...). Use them so malformed YAML cannot crash the rule.
 
-#### Step 2: Add Facade Method in `security_auditor.py`
+#### Step 2: Write tests
 
-Add a static method that delegates to the rules module:
+Create `backend/tests/github_actions/checks/test_your_vulnerability_type.py`:
 
 ```python
-@staticmethod
-def check_your_new_vulnerability(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for your new security vulnerability."""
-    return security_rules.check_your_new_vulnerability(workflow)
+from rules.github_actions.checks.your_vulnerability_type import check
+
+
+def test_flags_vulnerable_workflow():
+    wf = {"on": ["push"], "jobs": {"test": {"runs-on": "ubuntu-latest", "steps": [
+        {"run": "vulnerable_command"}
+    ]}}}
+    issues = check(wf)
+    assert len(issues) == 1
+    assert issues[0]["type"] == "your_vulnerability_type"
+
+
+def test_ignores_safe_workflow():
+    wf = {"on": ["push"], "jobs": {"test": {"runs-on": "ubuntu-latest", "steps": [
+        {"run": "safe_command"}
+    ]}}}
+    assert check(wf) == []
 ```
 
-#### Step 3: Integrate into Audit Flow
+Cover both positive and negative cases. `test_registry.py` already runs every rule against malformed workflows and checks the docs links.
 
-Add the check to `audit_workflow()` in `security_auditor.py`:
-
-```python
-# In audit_workflow() method, add:
-your_issues = SecurityAuditor.check_your_new_vulnerability(workflow)
-if content and your_issues:
-    for issue in your_issues:
-        # Add line number if possible
-        line_num = security_rules._find_line_number(content, "search_term", issue.get("job", ""))
-        if line_num:
-            issue["line_number"] = line_num
-issues.extend(your_issues)
-```
-
-For **async checks** (require GitHub API):
-
-```python
-# In audit_workflow() method:
-your_async_issues = await SecurityAuditor.check_your_async_check(workflow, client)
-if content and your_async_issues:
-    # Add line numbers...
-issues.extend(your_async_issues)
-```
-
-For **action-level checks**, add to `audit_action()`:
-
-```python
-# In audit_action() method:
-issues.extend(security_rules.check_your_action_check(action_yml, action_ref))
-```
-
-#### Step 4: Write Tests
-
-Create tests in `backend/tests/test_security_rules.py` or appropriate test file:
-
-```python
-class TestYourNewVulnerability:
-    """Tests for your new vulnerability check."""
-    
-    def test_vulnerability_detected(self):
-        """Test detection of vulnerability."""
-        workflow = {
-            "name": "Test Workflow",
-            "on": ["push"],
-            "jobs": {
-                "test": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [
-                        {
-                            "name": "Test",
-                            "run": "vulnerable_command"
-                        }
-                    ]
-                }
-            }
-        }
-        
-        issues = security_rules.check_your_new_vulnerability(workflow)
-        
-        vuln_issues = [i for i in issues if i["type"] == "your_vulnerability_type"]
-        assert len(vuln_issues) > 0
-        assert vuln_issues[0]["severity"] == "high"
-        assert "actsense.dev/vulnerabilities/your_vulnerability_type" in vuln_issues[0]["evidence"]["vulnerability"]
-    
-    def test_no_vulnerability(self):
-        """Test workflow without vulnerability."""
-        workflow = {
-            "name": "Safe Workflow",
-            "on": ["push"],
-            "jobs": {
-                "test": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [
-                        {
-                            "name": "Test",
-                            "run": "safe_command"
-                        }
-                    ]
-                }
-            }
-        }
-        
-        issues = security_rules.check_your_new_vulnerability(workflow)
-        vuln_issues = [i for i in issues if i["type"] == "your_vulnerability_type"]
-        assert len(vuln_issues) == 0
-```
-
-**Test Requirements:**
-- Test both positive (vulnerability detected) and negative (no vulnerability) cases
-- Verify severity level
-- Verify actsense.dev link is present
-- Use fixtures from `conftest.py` when possible
-
-#### Step 5: Create Documentation
+#### Step 3: Create Documentation
 
 Create a new markdown file in `docs/content/vulnerabilities/your_vulnerability_type.md`:
 
@@ -508,7 +436,7 @@ jobs:
 - Include impact assessment table
 - Include references to authoritative sources
 
-#### Step 5b: Add it to the checks explorer
+#### Step 3b: Add it to the checks explorer
 
 Add a `- [Title](/vulnerabilities/your_vulnerability_type/)` line under the right `###` category in `docs/content/vulnerabilities/_index.md`, then regenerate the data behind the explorer and the check-page rail:
 
@@ -518,7 +446,7 @@ python3 docs/scripts/build_checks_data.py
 
 It reads categories from `_index.md`, titles and summaries from each check page, and severities from the backend rules, and writes `docs/data/checks.json`. If a rule's severity is computed at runtime, add it to `DYNAMIC_SEVERITIES` in the script (it fails loudly otherwise).
 
-#### Step 6: Build Documentation
+#### Step 4: Build Documentation
 
 After creating the markdown file, build the Hugo site:
 

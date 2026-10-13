@@ -6,7 +6,8 @@ Sources of truth:
     "### Category" headings and their "- [Title](/vulnerabilities/slug/)" lists)
   * title and summary      -> each check's own page (H1 and the first sentence
     of its "## Description" section)
-  * severities             -> the backend rules (every severity a rule can emit)
+  * severities             -> the backend rules (every severity a rule can emit,
+                              and the severity each backend/rules/checks module declares)
 
 Run after adding or changing a check:
 
@@ -24,6 +25,7 @@ RULE_SOURCES = [
     ROOT / "backend" / "security_auditor.py",
     ROOT / "backend" / "main.py",
 ]
+CHECKS_DIRS = sorted((ROOT / "backend" / "rules").glob("*/checks"))
 SEVERITY_ORDER = ["critical", "high", "medium", "low"]
 
 # Severities that are computed at runtime (or emitted under a sibling type)
@@ -44,6 +46,10 @@ def emitted_severities() -> dict:
     pattern = re.compile(r'"type":\s*"([a-z0-9_]+)",\s*\n\s*"severity":\s*"([a-z]+)"')
     for path in RULE_SOURCES:
         for rule_type, severity in pattern.findall(path.read_text()):
+            found.setdefault(rule_type, set()).add(severity)
+    declared = re.compile(r'\bid="([a-z0-9_]+)",\s*\n\s*severity="([a-z]+)"')
+    for path in (f for d in CHECKS_DIRS for f in d.glob("*.py")):
+        for rule_type, severity in declared.findall(path.read_text()):
             found.setdefault(rule_type, set()).add(severity)
     for rule_type, severities in DYNAMIC_SEVERITIES.items():
         found.setdefault(rule_type, set()).update(severities)

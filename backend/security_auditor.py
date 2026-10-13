@@ -6,6 +6,8 @@ from github_client import GitHubClient
 
 # Import rules from rules module
 from rules import security as security_rules
+from rules.github_actions.checks import insecure_commands
+from rules.registry import run_workflow_rules
 
 
 class SecurityAuditor:
@@ -114,42 +116,6 @@ class SecurityAuditor:
     def check_github_env_injection(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check for untrusted input written to $GITHUB_ENV/$GITHUB_PATH/$GITHUB_OUTPUT."""
         return security_rules.check_github_env_injection(workflow)
-    @staticmethod
-    def check_excessive_secret_exposure(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for bulk exposure of the entire secrets context via toJson(secrets)."""
-        return security_rules.check_excessive_secret_exposure(workflow)
-    @staticmethod
-    def check_secrets_inherit(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for reusable workflow calls that inherit all secrets."""
-        return security_rules.check_secrets_inherit(workflow)
-    @staticmethod
-    def check_cache_poisoning(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for cache usage in workflows triggered by untrusted events."""
-        return security_rules.check_cache_poisoning(workflow)
-    @staticmethod
-    def check_missing_permissions(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for workflows without an explicit permissions block."""
-        return security_rules.check_missing_permissions(workflow)
-    @staticmethod
-    def check_insecure_commands(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for re-enabling of deprecated set-env/add-path workflow commands."""
-        return security_rules.check_insecure_commands(workflow)
-    @staticmethod
-    def check_bot_conditions(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for security gates that rely on the spoofable actor context."""
-        return security_rules.check_bot_conditions(workflow)
-    @staticmethod
-    def check_hardcoded_container_credentials(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for hardcoded registry credentials on job containers/services."""
-        return security_rules.check_hardcoded_container_credentials(workflow)
-    @staticmethod
-    def check_secrets_outside_env(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for secrets interpolated directly into run commands."""
-        return security_rules.check_secrets_outside_env(workflow)
-    @staticmethod
-    def check_artifact_poisoning(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check for consuming artifacts from untrusted runs."""
-        return security_rules.check_artifact_poisoning(workflow)
     @staticmethod
     async def check_ref_version_mismatch(content: Optional[str] = None, client: Optional[GitHubClient] = None) -> List[Dict[str, Any]]:
         """Check for SHA-pinned actions whose version comment does not match the SHA."""
@@ -300,7 +266,7 @@ class SecurityAuditor:
             security_rules.check_malicious_curl_pipe_bash,
             security_rules.check_malicious_base64_decode,
             security_rules.check_obfuscation_detection,
-            security_rules.check_insecure_commands,
+            insecure_commands.check,
         ):
             issues.extend(check(pseudo))
 
@@ -670,96 +636,10 @@ class SecurityAuditor:
                     issue["line_number"] = line_num
         issues.extend(env_injection_issues)
 
-        # Check bulk secret exposure (toJson(secrets))
-        secret_exposure_issues = SecurityAuditor.check_excessive_secret_exposure(workflow)
-        if content and secret_exposure_issues:
-            for issue in secret_exposure_issues:
-                line_num = security_rules._find_line_number(content, "toJson", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(secret_exposure_issues)
-
-        # Check reusable workflow secrets inheritance
-        secrets_inherit_issues = SecurityAuditor.check_secrets_inherit(workflow)
-        if content and secrets_inherit_issues:
-            for issue in secrets_inherit_issues:
-                line_num = security_rules._find_line_number(content, "secrets:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(secrets_inherit_issues)
-
-        # Check cache poisoning under untrusted triggers
-        cache_poisoning_issues = SecurityAuditor.check_cache_poisoning(workflow)
-        if content and cache_poisoning_issues:
-            for issue in cache_poisoning_issues:
-                line_num = security_rules._find_line_number(content, "cache", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(cache_poisoning_issues)
-
-        # Check for missing explicit permissions block
-        missing_perms_issues = SecurityAuditor.check_missing_permissions(workflow)
-        if content and missing_perms_issues:
-            for issue in missing_perms_issues:
-                line_num = security_rules._find_line_number(content, "on:")
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(missing_perms_issues)
-
-        # Check for re-enabled deprecated workflow commands (set-env / add-path)
-        insecure_cmd_issues = SecurityAuditor.check_insecure_commands(workflow)
-        if content and insecure_cmd_issues:
-            for issue in insecure_cmd_issues:
-                line_num = security_rules._find_line_number(content, "ACTIONS_ALLOW_UNSECURE_COMMANDS", issue.get("job", ""))
-                if not line_num:
-                    line_num = security_rules._find_line_number(content, "::set-env", issue.get("job", ""))
-                if not line_num:
-                    line_num = security_rules._find_line_number(content, "::add-path", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(insecure_cmd_issues)
-
-        # Check for spoofable actor-based conditions
-        bot_condition_issues = SecurityAuditor.check_bot_conditions(workflow)
-        if content and bot_condition_issues:
-            for issue in bot_condition_issues:
-                line_num = security_rules._find_line_number(content, "github.actor", issue.get("job", ""))
-                if not line_num:
-                    line_num = security_rules._find_line_number(content, "if:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(bot_condition_issues)
-
-        # Check for hardcoded container/service registry credentials
-        container_cred_issues = SecurityAuditor.check_hardcoded_container_credentials(workflow)
-        if content and container_cred_issues:
-            for issue in container_cred_issues:
-                line_num = security_rules._find_line_number(content, "credentials", issue.get("job", ""))
-                if not line_num:
-                    line_num = security_rules._find_line_number(content, "password", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(container_cred_issues)
-
-        # Check for secrets referenced directly in run commands
-        secrets_run_issues = SecurityAuditor.check_secrets_outside_env(workflow)
-        if content and secrets_run_issues:
-            for issue in secrets_run_issues:
-                line_num = security_rules._find_line_number(content, "secrets.", issue.get("job", ""))
-                if not line_num:
-                    line_num = security_rules._find_line_number(content, "run:", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(secrets_run_issues)
-
-        # Check for artifact poisoning (downloading artifacts under untrusted triggers)
-        artifact_poison_issues = SecurityAuditor.check_artifact_poisoning(workflow)
-        if content and artifact_poison_issues:
-            for issue in artifact_poison_issues:
-                line_num = security_rules._find_line_number(content, "download-artifact", issue.get("job", ""))
-                if line_num:
-                    issue["line_number"] = line_num
-        issues.extend(artifact_poison_issues)
+        # Rules in rules/checks register themselves and locate their own lines.
+        issues.extend(await run_workflow_rules(
+            workflow, content, client=client, current_repo=current_repo, is_public_repo=is_public_repo
+        ))
 
         # Check for SHA/version-comment mismatch on pinned actions (needs raw content + API)
         ref_mismatch_issues = await SecurityAuditor.check_ref_version_mismatch(content, client)
