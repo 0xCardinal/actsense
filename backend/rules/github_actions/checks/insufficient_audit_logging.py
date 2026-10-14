@@ -7,7 +7,7 @@ used: they appear in almost every non-trivial job.
 import re
 
 from rules.github_actions.helpers.workflow import iter_jobs
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

@@ -10,13 +10,17 @@ actsense/
 │   ├── main.py                 # FastAPI application
 │   ├── github_client.py        # GitHub API client
 │   ├── workflow_parser.py       # YAML parsing
-│   ├── security_auditor.py     # Runs the registered rules
+│   ├── security_auditor.py     # Runs the GitHub Actions rules
+│   ├── gitlab_auditor.py       # Runs the GitLab CI/CD rules
 │   ├── rules/
 │   │   ├── registry.py         # Rule declaration, discovery and runner
-│   │   ├── lines.py            # Line-number lookup for issues
-│   │   └── github_actions/
+│   │   ├── common/             # Helpers shared by both platforms
+│   │   ├── github_actions/
+│   │   │   ├── checks/         # One file per issue type
+│   │   │   └── helpers/        # Shared helpers for the checks
+│   │   └── gitlab_ci/
 │   │       ├── checks/         # One file per issue type
-│   │       └── helpers/        # Shared helpers for the checks
+│   │       └── helpers/        # .gitlab-ci.yml parsing
 │   ├── graph_builder.py         # Dependency graph builder
 │   ├── repo_cloner.py          # Git repository cloning
 │   ├── analysis_storage.py     # Analysis persistence
@@ -315,7 +319,7 @@ def check(workflow):
 
 3. Add `docs/content/vulnerabilities/your_issue_type.md`, list it in `_index.md`, and run `python3 docs/scripts/build_checks_data.py`.
 
-The registry finds the rule on its own, so there is nothing else to wire up. See [AGENTS.md](AGENTS.md#how-to-add-a-new-security-check) for the full guide.
+The registry finds the rule on its own, so there is nothing else to wire up. GitLab CI/CD checks follow the same pattern under `rules/gitlab_ci/checks/` (with `@RULE.pipeline_check`), `tests/gitlab_ci/checks/` and `docs/content/gitlab/`. See [AGENTS.md](AGENTS.md#how-to-add-a-new-security-check) for the full guide.
 
 ## Frontend Components
 

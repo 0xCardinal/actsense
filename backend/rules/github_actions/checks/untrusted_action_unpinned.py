@@ -4,7 +4,7 @@ The publisher can change what runs at any time. Trusted publishers are
 configured in ``backend/config.yaml``.
 """
 from rules.github_actions.helpers.actions import action_display_name, is_branch_ref, third_party_steps
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

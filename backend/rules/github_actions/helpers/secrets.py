@@ -1,7 +1,7 @@
 """Locate credential material in a workflow file."""
 from typing import Any, Dict, Optional
 
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 
 CLOUD_CREDENTIAL_KEYS = (
     "AWS_ACCESS_KEY", "AZURE_CLIENT", "GOOGLE_APPLICATION", "GCP_SA_KEY", "aws_access_key",

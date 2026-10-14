@@ -1,0 +1,54 @@
+stages: [test, build, deploy]
+
+variables:
+  NODE_ENV: test
+
+.node:
+  image: node:20
+  cache:
+    key: $CI_COMMIT_REF_SLUG
+    paths: [node_modules/]
+  before_script:
+    - npm install
+
+test:
+  extends: .node
+  stage: test
+  script:
+    - npm test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+
+build:
+  extends: .node
+  stage: build
+  script:
+    - npm run build
+    - curl -sSL https://cdn.example.com/cli/install.sh | sh
+  artifacts:
+    paths: [dist/]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+
+review:
+  stage: deploy
+  image: alpine:latest
+  environment:
+    name: review/$CI_COMMIT_REF_SLUG
+    url: https://$CI_COMMIT_REF_SLUG.review.example.com
+  script:
+    - ./deploy-review.sh
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+production:
+  stage: deploy
+  image: alpine:3.20
+  environment: production
+  needs: [build]
+  script:
+    - echo "Deploying with $DEPLOY_TOKEN"
+    - ./deploy.sh
+  only: [main]

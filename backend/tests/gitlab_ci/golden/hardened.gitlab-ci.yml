@@ -1,0 +1,42 @@
+# A pipeline that follows the recommendations: the golden test expects few findings here.
+include:
+  - project: platform/ci-templates
+    ref: 0123456789abcdef0123456789abcdef01234567
+    file: /templates/build.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+  - component: gitlab.com/acme/components/lint@1.4.2
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - when: never
+
+default:
+  image: node:20.11.1@sha256:0f0e0d0c0b0a09080706050403020100f0e0d0c0b0a09080706050403020100
+
+build:
+  stage: build
+  script:
+    - npm ci
+    - npm run build
+  artifacts:
+    paths: [dist/app.tar.gz]
+    expire_in: 1 week
+
+deploy_production:
+  stage: deploy
+  tags: [prod-deploy]
+  needs: [build]
+  resource_group: production
+  environment:
+    name: production
+  id_tokens:
+    AWS_ID_TOKEN:
+      aud: https://sts.amazonaws.com
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - when: never
+  script:
+    - ./ci/assume-role.sh "$AWS_ID_TOKEN"
+    - ./ci/deploy.sh

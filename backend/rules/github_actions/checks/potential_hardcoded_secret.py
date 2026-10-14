@@ -5,7 +5,7 @@ long mixed letter/digit values stored under a secret-looking key.
 """
 import re
 
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

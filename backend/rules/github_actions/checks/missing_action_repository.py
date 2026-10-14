@@ -5,7 +5,7 @@ be re-registered by someone else. Only a confirmed missing repository is
 reported; API errors are not. Needs the GitHub API.
 """
 from rules.github_actions.helpers.workflow import iter_jobs
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

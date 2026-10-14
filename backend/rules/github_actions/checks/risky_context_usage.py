@@ -15,7 +15,7 @@ from typing import List
 from rules.github_actions.helpers.actions import check_composite_steps
 from rules.github_actions.helpers.injection import env_file_writes, risky_contexts_in
 from rules.github_actions.helpers.workflow import iter_steps
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

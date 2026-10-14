@@ -12,7 +12,7 @@ from typing import Optional
 
 from rules.github_actions.helpers.actions import action_runs
 from rules.github_actions.helpers.workflow import iter_steps
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

@@ -3,7 +3,7 @@
 In-place or destructive file operations during a build are where a compromised
 step would tamper with the artifact, and nothing verifies the result.
 """
-from rules.github_actions.helpers.shell import iter_shell_command_tokens
+from rules.common.shell import iter_shell_command_tokens
 from rules.github_actions.helpers.workflow import iter_jobs
 from rules.registry import Rule
 

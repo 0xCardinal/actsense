@@ -4,7 +4,7 @@ Covers reusable-workflow (workflow_call) and workflow_dispatch inputs. The
 injection sink itself is reported by code_injection_via_input.
 """
 from rules.github_actions.helpers.workflow import event_inputs, input_used_in_run_command
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

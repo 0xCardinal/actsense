@@ -3,7 +3,7 @@
 Grants every write scope, far more than any single workflow needs.
 """
 from rules.github_actions.helpers.workflow import iter_jobs
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

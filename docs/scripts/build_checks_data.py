@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Build docs/data/checks.json for the vulnerabilities index page.
+"""Build the data behind the checks explorers: one JSON file per platform.
+
+  docs/content/vulnerabilities/ (GitHub Actions)  -> docs/data/checks.json
+  docs/content/gitlab/          (GitLab CI/CD)    -> docs/data/gitlab_checks.json
 
 Sources of truth:
-  * categories and order  -> docs/content/vulnerabilities/_index.md (the
-    "### Category" headings and their "- [Title](/vulnerabilities/slug/)" lists)
+  * categories and order  -> the section's _index.md (the "### Category"
+    headings and their "- [Title](/<section>/slug/)" lists)
   * title and summary      -> each check's own page (H1 and the first sentence
     of its "## Description" section)
   * severities             -> each rule's Rule(...) declaration in
@@ -18,19 +21,21 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VULN_DIR = ROOT / "docs" / "content" / "vulnerabilities"
-OUT = ROOT / "docs" / "data" / "checks.json"
-CHECKS_DIRS = sorted((ROOT / "backend" / "rules").glob("*/checks"))
-# Issues raised while building the dependency graph rather than by a rule.
-GRAPH_SOURCES = [ROOT / "backend" / "main.py"]
+# (docs section, backend rules platform, output file)
+TARGETS = [
+    ("vulnerabilities", "github_actions", "checks.json"),
+    ("gitlab", "gitlab_ci", "gitlab_checks.json"),
+]
+# Issues raised while building the GitHub dependency graph rather than by a rule.
+GRAPH_SOURCES = {"github_actions": [ROOT / "backend" / "main.py"]}
 SEVERITY_ORDER = ["critical", "high", "medium", "low"]
 RULE_DECLARATION = re.compile(r"^RULE = Rule\((.*?)^\)", re.S | re.M)
 
 
-def emitted_severities() -> dict:
-    """Every severity each check can report, from its Rule(...) declaration."""
+def emitted_severities(platform: str) -> dict:
+    """Every severity each of a platform's checks can report, from its Rule(...) declaration."""
     found: dict = {}
-    for path in (f for d in CHECKS_DIRS for f in sorted(d.glob("*.py"))):
+    for path in sorted((ROOT / "backend" / "rules" / platform / "checks").glob("*.py")):
         match = RULE_DECLARATION.search(path.read_text())
         if not match:
             continue
@@ -42,7 +47,7 @@ def emitted_severities() -> dict:
             severities.update(re.findall(r'"([a-z]+)"', extra.group(1)))
         found.setdefault(rule_id, set()).update(severities)
     literal = re.compile(r'"type":\s*"([a-z0-9_]+)",\s*\n\s*"severity":\s*"([a-z]+)"')
-    for path in GRAPH_SOURCES:
+    for path in GRAPH_SOURCES.get(platform, []):
         for rule_type, severity in literal.findall(path.read_text()):
             found.setdefault(rule_type, set()).add(severity)
     return found
@@ -66,16 +71,18 @@ def summary(markdown: str) -> str:
     return sentence if len(sentence) <= 170 else sentence[:167].rsplit(" ", 1)[0] + "…"
 
 
-def main() -> None:
-    severities = emitted_severities()
-    index = (VULN_DIR / "_index.md").read_text()
+def build(section: str, platform: str, out_name: str) -> None:
+    content_dir = ROOT / "docs" / "content" / section
+    out = ROOT / "docs" / "data" / out_name
+    severities = emitted_severities(platform)
+    index = (content_dir / "_index.md").read_text()
 
     categories = []
     for block in re.split(r"^### ", index, flags=re.M)[1:]:
         name = block.splitlines()[0].strip()
         checks = []
-        for title, slug in re.findall(r"^- \[([^\]]+)\]\(/vulnerabilities/([a-z0-9_]+)/\)", block, re.M):
-            page = (VULN_DIR / f"{slug}.md").read_text()
+        for title, slug in re.findall(r"^- \[([^\]]+)\]\(/" + section + r"/([a-z0-9_]+)/\)", block, re.M):
+            page = (content_dir / f"{slug}.md").read_text()
             h1 = re.search(r"^# (.+)$", page, re.M)
             sev = sorted(severities.get(slug, set()), key=SEVERITY_ORDER.index)
             if not sev:
@@ -98,13 +105,18 @@ def main() -> None:
         for check in category["checks"]:
             totals[check["severity"]] += 1
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps({
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({
         "total": sum(totals.values()),
         "totals": totals,
         "categories": categories,
     }, indent=2) + "\n")
-    print(f"wrote {OUT.relative_to(ROOT)}: {sum(totals.values())} checks, {totals}")
+    print(f"wrote {out.relative_to(ROOT)}: {sum(totals.values())} checks, {totals}")
+
+
+def main() -> None:
+    for section, platform, out_name in TARGETS:
+        build(section, platform, out_name)
 
 
 if __name__ == "__main__":

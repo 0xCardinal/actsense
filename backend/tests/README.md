@@ -6,7 +6,8 @@
 - `github_actions/checks/test_<issue_type>.py` - Tests for one rule each, named after the rule in `rules/github_actions/checks/`.
 - `github_actions/checks/test_registry.py` - Invariants every rule must meet: it has a docs page and a test file, its category matches `docs/content/vulnerabilities/_index.md`, and it does not crash on malformed workflows or `action.yml` files.
 - `github_actions/test_golden.py` - Audits the samples in `github_actions/golden/` and compares every finding (messages, evidence and line numbers included) with `golden/expected.json`. API-backed checks run against a fake GitHub client.
-- `test_security_auditor.py` - Integration tests for `SecurityAuditor`, which runs the rules.
+- `gitlab_ci/checks/test_<issue_type>.py`, `gitlab_ci/checks/test_registry.py`, `gitlab_ci/test_golden.py` - The same for the GitLab CI/CD rules in `rules/gitlab_ci/checks/`; their docs pages live in `docs/content/gitlab/`. `gitlab_ci/test_pipeline_helpers.py` covers how a `.gitlab-ci.yml` is read (`extends`, `default:`, `!reference`, `spec:`).
+- `test_security_auditor.py` - Integration tests for `SecurityAuditor`, which runs the GitHub Actions rules.
 - `test_*.py` - Tests for the other backend modules.
 
 ## Running
@@ -54,8 +55,8 @@ def test_ignores_explicit_secrets():
 The failure lists the findings that disappeared and the ones that appeared for each sample. If the change is intended, regenerate the expected output and review the diff before committing:
 
 ```bash
-UPDATE_GOLDEN=1 uv run pytest tests/github_actions/test_golden.py
-git diff tests/github_actions/golden/expected.json
+UPDATE_GOLDEN=1 uv run pytest tests/github_actions/test_golden.py   # or tests/gitlab_ci/test_golden.py
+git diff tests/*/golden/expected.json
 ```
 
 See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for common setup problems.

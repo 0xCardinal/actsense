@@ -6,7 +6,7 @@ untrusted PR code: a bare ``actions/checkout`` under pull_request_target
 checks out the *base* commit, which is safe.
 """
 from rules.github_actions.helpers.workflow import iter_steps, on_events
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

@@ -1,7 +1,7 @@
 """Find package installs that are not pinned to an exact version."""
 from typing import List
 
-from rules.github_actions.helpers.shell import SHELL_SEPARATORS, split_shell_tokens
+from rules.common.shell import SHELL_SEPARATORS, split_shell_tokens
 
 
 def _command_tail(tokens: List[str], command_index: int, subcommands: set) -> List[str]:

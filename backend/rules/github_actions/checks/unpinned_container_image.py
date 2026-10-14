@@ -4,7 +4,7 @@ Images are pinned only by an ``@sha256:`` digest. Images chosen at runtime by
 an expression are skipped.
 """
 from rules.github_actions.helpers.workflow import iter_jobs
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

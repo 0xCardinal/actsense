@@ -5,7 +5,7 @@ Trusted publishers are configured in ``backend/config.yaml``. Local actions
 """
 from rules.github_actions.helpers.actions import action_display_name, is_untrusted_action
 from rules.github_actions.helpers.workflow import iter_steps
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

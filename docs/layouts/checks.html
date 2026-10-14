@@ -1,17 +1,22 @@
 {{ define "main" }}
-{{- $data := site.Data.checks -}}
+{{- /* Each docs section with checks has its own data file: vulnerabilities -> checks.json (GitHub Actions), gitlab -> gitlab_checks.json. */ -}}
+{{- $section := .Section -}}
+{{- $data := cond (eq $section "gitlab") site.Data.gitlab_checks site.Data.checks -}}
 <div class="ck-page">
   {{- /* Keeps Hextra's mobile navigation menu; hidden on desktop. */ -}}
   {{ partial "sidebar.html" (dict "context" . "disableSidebar" true "displayPlaceholder" false) }}
 
   <div class="ck-shell" data-checks-root data-sync-url>
     <header class="ck-hero">
-      <p class="ck-eyebrow"><a href="/">actsense</a> <span aria-hidden="true">/</span> Security checks</p>
-      <h1>Security checks</h1>
+      <p class="ck-eyebrow"><a href="/">actsense</a> <span aria-hidden="true">/</span> {{ .Params.heading | default "Security checks" }}</p>
+      <h1>{{ .Params.heading | default "Security checks" }}</h1>
       <p class="ck-lede">
         Every issue actsense looks for, what it means, and how to fix it.
-        {{ $data.total }} checks across {{ len $data.categories }} categories, run against your workflows and every dependency they pull in.
+        {{ $data.total }} checks across {{ len $data.categories }} categories, {{ .Params.scope | default "run against your workflows and every dependency they pull in" }}.
       </p>
+      {{- with .Params.note }}
+      <p class="ck-lede">{{ . | markdownify }}</p>
+      {{- end }}
       <div class="ck-totals" aria-label="Checks by highest severity">
         {{- range $sev := slice "critical" "high" "medium" "low" }}
         <span class="ck-total ck-sev-{{ $sev }}"><span class="ck-dot" aria-hidden="true"></span><strong>{{ index $data.totals $sev }}</strong> {{ $sev }}</span>
@@ -38,7 +43,7 @@
           <div class="ck-grid">
             {{- $cat := . }}
             {{- range .checks }}
-            <a class="ck-card ck-sev-{{ .severity }}" href="/vulnerabilities/{{ .slug }}/"
+            <a class="ck-card ck-sev-{{ .severity }}" href="/{{ $section }}/{{ .slug }}/"
                data-check data-severity="{{ .severity }}" data-category="{{ $cat.id }}"
                data-text="{{ lower (printf "%s %s %s %s" .title .slug .summary $cat.name) }}">
               <span class="ck-card-top">

@@ -4,7 +4,7 @@ This document provides comprehensive information for AI agents working with the 
 
 ## Project Overview
 
-**actsense** is a Workflow Security Auditor. It currently supports GitHub Actions and is structured so other CI workflow platforms can be added. For GitHub Actions it:
+**actsense** is a Workflow Security Auditor. It supports GitHub Actions end to end and has a GitLab CI/CD ruleset (backend rules, tests and docs; not yet wired into the API or UI). For GitHub Actions it:
 - Analyzes GitHub Actions workflows and their dependencies
 - Detects 65+ security vulnerabilities and best practice violations
 - Visualizes action dependencies in an interactive graph
@@ -46,13 +46,17 @@ All code in this project is **manually written**, not auto-generated. The archit
 ```
 backend/
 ├── main.py                 # FastAPI application entry point
-├── security_auditor.py     # Runs the registered rules over a workflow, action or repository
+├── security_auditor.py     # Runs the GitHub Actions rules over a workflow, action or repository
+├── gitlab_auditor.py       # Runs the GitLab CI/CD rules over a .gitlab-ci.yml
 ├── rules/
 │   ├── registry.py         # Rule declaration, discovery and runner (platform-agnostic)
-│   ├── lines.py            # Line-number lookup for issues
+│   ├── common/             # Helpers shared by both platforms: lines.py, shell.py, packages.py
 │   ├── github_actions/
 │   │   ├── checks/         # One file per issue type (e.g. secrets_inherit.py)
 │   │   └── helpers/        # Shared helpers for the checks
+│   └── gitlab_ci/
+│       ├── checks/         # One file per issue type (e.g. unprotected_cache.py)
+│       └── helpers/        # pipeline.py (extends, default:, !reference, includes), secrets.py
 ├── github_client.py        # GitHub API client
 ├── workflow_parser.py      # YAML parsing and action extraction
 ├── graph_builder.py        # Dependency graph construction
@@ -67,6 +71,11 @@ backend/
     │   ├── checks/                # test_<issue_type>.py per rule, plus test_registry.py
     │   ├── golden/                # sample workflows/actions and every finding they produce
     │   └── test_golden.py
+    ├── gitlab_ci/
+    │   ├── checks/                # test_<issue_type>.py per rule, plus test_registry.py
+    │   ├── golden/                # sample .gitlab-ci.yml files and every finding they produce
+    │   ├── test_golden.py
+    │   └── test_pipeline_helpers.py
     └── ...
 
 frontend/
@@ -81,10 +90,9 @@ frontend/
 docs/
 ├── hugo.yaml                      # Hugo site configuration
 ├── content/
-│   └── vulnerabilities/           # Markdown files for each vulnerability (67 files)
-│       ├── unpinned_version.md
-│       ├── potential_hardcoded_secret.md
-│       └── ...
+│   ├── vulnerabilities/           # One page per GitHub Actions check, listed in _index.md
+│   └── gitlab/                    # One page per GitLab CI/CD check, _index.md and coverage.md
+├── data/                          # checks.json / gitlab_checks.json (generated)
 └── public/                        # Generated static site (gitignored)
 ```
 
@@ -116,12 +124,22 @@ docs/
 - `audit_action()` - Audit an action reference, its `action.yml`, entry-point source and Dockerfile (sync)
 - `audit_repository()` - Checks that span all of a repository's workflows, such as inconsistent action versions (sync)
 
+#### `gitlab_auditor.py`
+- `GitLabAuditor.audit_pipeline(config)` - Audit a `.gitlab-ci.yml` (async). Takes YAML text (which also gives issues line numbers) or parsed data and runs every GitLab rule. Includes are not fetched: only the given file is analysed.
+
 #### `rules/registry.py` and `rules/github_actions/checks/`
 - Each `rules/github_actions/checks/<issue_type>.py` declares a `Rule(...)` and registers its check functions with `@RULE.check` (workflow), `@RULE.action_check` (`action.yml`) or `@RULE.repository_check` (all workflows)
 - The registry imports every module in `rules/github_actions/checks/` and runs them in id order; there is no list to edit
 - Check functions ask for their inputs by parameter name (see `SCOPES` in the registry) and may be async
 - `RULE.issue(...)` builds the issue dict with the actsense.dev links; `locate` (or `@RULE.line_finder`) finds a workflow issue's line number
-- `rules/github_actions/helpers/` holds the shared parsing: `workflow.py`, `actions.py`, `injection.py`, `packages.py`, `permissions.py`, `runners.py`, `secrets.py`, `shell.py`
+- `rules/github_actions/helpers/` holds the shared parsing: `workflow.py`, `actions.py`, `injection.py`, `permissions.py`, `runners.py`, `secrets.py`; `rules/common/` holds what both platforms use (`lines.py`, `shell.py`, `packages.py`)
+- The platform is taken from the rule's folder (`rules/<platform>/checks/`). Ids are unique per platform, and `docs_url` points at that platform's docs section (`DOCS_SECTIONS`: `/vulnerabilities/` for GitHub Actions, `/gitlab/` for GitLab)
+
+#### `rules/gitlab_ci/checks/`
+- 48 rules registered with `@RULE.pipeline_check`, taking `pipeline` (the parsed configuration) and `content` (the raw YAML)
+- `rules/gitlab_ci/helpers/pipeline.py` reads a configuration the way GitLab runs it: `load_pipeline()` handles the `spec:` header document and `!reference` tags; `iter_jobs()` resolves `extends` and applies `default:` (not to trigger jobs); plus `job_script()`, `job_variables()`, `iter_includes()`, `iter_images()`, `environment()`, `runs_in_merge_requests()` and `restricted_to_trusted_refs()`
+- Line numbers for GitLab issues are found inside the job's own top-level block (`find_line_in_block`)
+- `docs/content/gitlab/coverage.md` maps a 126-item GitLab misconfiguration catalogue to these rules and lists what needs GitLab settings, runner configuration or code review instead
 
 #### `workflow_parser.py`
 - YAML parsing and extraction
@@ -282,6 +300,8 @@ docs/
 
 ## How to Add a New Security Check
 
+The steps below are for GitHub Actions. A GitLab CI/CD check is the same three files in the GitLab locations: `backend/rules/gitlab_ci/checks/<id>.py` (registered with `@RULE.pipeline_check`), `backend/tests/gitlab_ci/checks/test_<id>.py`, and `docs/content/gitlab/<id>.md` listed in `docs/content/gitlab/_index.md` (and on `coverage.md` if it covers a catalogue item).
+
 ### Complete Workflow
 
 A check is one file named after the issue type it reports. That name is shared by its docs page and its test file:
@@ -434,7 +454,7 @@ Add a `- [Title](/vulnerabilities/your_vulnerability_type/)` line under the righ
 python3 docs/scripts/build_checks_data.py
 ```
 
-It reads categories from `_index.md`, titles and summaries from each check page, and severities from each rule's `Rule(...)` declaration (`severity` plus `severities`), and writes `docs/data/checks.json`.
+It reads categories from `_index.md`, titles and summaries from each check page, and severities from each rule's `Rule(...)` declaration (`severity` plus `severities`), and writes `docs/data/checks.json` (GitHub Actions) and `docs/data/gitlab_checks.json` (GitLab CI/CD). The explorer layouts pick the data file and links from the page's section.
 
 #### Step 4: Build Documentation
 
@@ -478,6 +498,7 @@ Tests are organized in `backend/tests/`:
 - `github_actions/checks/test_<issue_type>.py` - Tests for one rule each
 - `github_actions/checks/test_registry.py` - Invariants every rule must meet (docs page, test file, category, no crash on malformed YAML)
 - `github_actions/test_golden.py` - Every finding for the samples in `github_actions/golden/`, compared with `golden/expected.json`. After an intended change in what a rule reports, regenerate it with `UPDATE_GOLDEN=1 uv run pytest tests/github_actions/test_golden.py` and review the diff
+- `gitlab_ci/checks/`, `gitlab_ci/test_golden.py`, `gitlab_ci/test_pipeline_helpers.py` - The same for the GitLab CI/CD rules (regenerate with `UPDATE_GOLDEN=1 uv run pytest tests/gitlab_ci/test_golden.py`)
 - `test_security_auditor.py` - Integration tests for the runner
 - `test_*.py` - Tests for other modules
 
@@ -693,7 +714,7 @@ if current_version < latest_version:
 
 ### Finding Line Numbers
 ```python
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 
 line_num = find_line_number(content, "search_term", context)
 ```
@@ -708,7 +729,8 @@ line_num = find_line_number(content, "search_term", context)
 - **Main API**: `backend/main.py`
 - **Frontend components**: `frontend/src/components/`
 - **Issue details modal**: `frontend/src/components/IssueDetailsModal.jsx`
-- **Vulnerability documentation**: `docs/content/vulnerabilities/`
+- **Vulnerability documentation**: `docs/content/vulnerabilities/` (GitHub Actions), `docs/content/gitlab/` (GitLab CI/CD)
+- **GitLab CI/CD rules and runner**: `backend/rules/gitlab_ci/checks/`, `backend/gitlab_auditor.py`
 - **Test fixtures**: `backend/tests/conftest.py`
 - **Test files**: `backend/tests/test_*.py`
 - **Configuration**: `backend/config.yaml`

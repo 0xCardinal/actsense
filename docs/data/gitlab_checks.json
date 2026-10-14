@@ -1,0 +1,486 @@
+{
+  "total": 48,
+  "totals": {
+    "critical": 7,
+    "high": 29,
+    "medium": 8,
+    "low": 4
+  },
+  "categories": [
+    {
+      "name": "Workflow & Triggers",
+      "id": "workflow-triggers",
+      "checks": [
+        {
+          "slug": "input_interpolation_in_script",
+          "title": "Input Interpolation in Script",
+          "summary": "A job interpolates a CI/CD input into its script with $[[ inputs.name ]].",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "untrusted_variable_in_eval",
+          "title": "Untrusted Variable Evaluated as Code",
+          "summary": "A job passes a predefined variable that an outsider can choose, such as the commit message, branch name or merge request title, to eval, sh -c or an interpreter's\u2026",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "unvalidated_pipeline_input",
+          "title": "Unvalidated Pipeline Input",
+          "summary": "A spec:inputs entry is a free-form string with no options: or regex:.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        },
+        {
+          "slug": "critical_job_allows_failure",
+          "title": "Critical Job Allows Failure",
+          "summary": "A deploy, release or security-scanning job sets allowfailure, so the pipeline passes even when that job fails.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "forwarded_pipeline_variables",
+          "title": "Forwarded Pipeline Variables",
+          "summary": "A trigger job sets trigger:forward:pipelinevariables: true, which passes every variable set when the upstream pipeline was created (from a manual run, a trigger\u2026",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "full_git_history",
+          "title": "Full Git History",
+          "summary": "The pipeline or a job sets GITDEPTH: 0, so the runner fetches the complete repository history.",
+          "severity": "low",
+          "severities": [
+            "low"
+          ]
+        },
+        {
+          "slug": "variable_include_ref",
+          "title": "Include Ref from Variable",
+          "summary": "An include: project or a trigger: job takes its ref or branch from a variable or input.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "error_suppressed_in_critical_job",
+          "title": "Error Suppressed in Critical Job",
+          "summary": "A deploy, release or security job discards command failures with || true, || exit 0, || : or set +e.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        },
+        {
+          "slug": "large_parallel_matrix",
+          "title": "Large Parallel Matrix",
+          "summary": "A job's parallel:matrix expands to more than 100 jobs.",
+          "severity": "low",
+          "severities": [
+            "low"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Secrets & Identity",
+      "id": "secrets-identity",
+      "checks": [
+        {
+          "slug": "hardcoded_secret",
+          "title": "Hardcoded Secret",
+          "summary": "A credential with a recognisable format is written into the CI configuration: a GitLab personal access, trigger, deploy or runner token, a GitHub, Slack, Stripe,\u2026",
+          "severity": "critical",
+          "severities": [
+            "critical"
+          ]
+        },
+        {
+          "slug": "hardcoded_cloud_credentials",
+          "title": "Hardcoded Cloud Credentials",
+          "summary": "A literal AWS access key, AWS secret access key or Azure client secret is written into the configuration's variables or scripts.",
+          "severity": "critical",
+          "severities": [
+            "critical"
+          ]
+        },
+        {
+          "slug": "long_lived_cloud_credentials",
+          "title": "Long-Lived Cloud Credentials",
+          "summary": "A job authenticates to AWS, Azure or Google Cloud with static keys (AWSACCESSKEYID, AWSSECRETACCESSKEY, AZURECLIENTSECRET, GOOGLEAPPLICATIONCREDENTIALS and similar)\u2026",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "secret_in_ci_variables",
+          "title": "Secret in CI Variables",
+          "summary": "A variable whose name marks it as a credential (PASSWORD, TOKEN, SECRET, APIKEY and similar) is set to a literal value in .gitlab-ci.yml.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "secret_printed_to_log",
+          "title": "Secret Printed to Log",
+          "summary": "A job script echoes a credential ($CIJOBTOKEN, $CIREGISTRYPASSWORD, a TOKEN or PASSWORD variable), dumps the whole environment with printenv, env or set, or prints a\u2026",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "debug_trace_enabled",
+          "title": "Debug Trace Enabled",
+          "summary": "CIDEBUGTRACE or CIDEBUGSERVICES is set to true in the configuration.",
+          "severity": "critical",
+          "severities": [
+            "critical"
+          ]
+        },
+        {
+          "slug": "secret_in_dotenv_report",
+          "title": "Secret in dotenv Report",
+          "summary": "A job writes a credential into the file it publishes as an artifacts:reports:dotenv report.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "secret_in_matrix",
+          "title": "Secret in Matrix",
+          "summary": "A parallel:matrix entry carries a credential, either under a secret-looking key, as a literal token, or as a reference to a secret variable.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "secret_detection_missing",
+          "title": "Secret Detection Missing",
+          "summary": "The pipeline runs no secret detection: it neither includes GitLab's Secret-Detection template or component nor defines a scanner job such as gitleaks or trufflehog.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tokens & Permissions",
+      "id": "tokens-permissions",
+      "checks": [
+        {
+          "slug": "personal_access_token_in_ci",
+          "title": "Personal Access Token in CI",
+          "summary": "A job calls the GitLab API or clones repositories with a long-lived token, either a personal access token or a stored project or group token, sent in a PRIVATE-TOKEN\u2026",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "registry_password_on_command_line",
+          "title": "Registry Password on Command Line",
+          "summary": "A job logs in to a container registry with docker login -p (or --password, and the same for podman, buildah, skopeo, crane and helm registry login).",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Runners & Isolation",
+      "id": "runners-isolation",
+      "checks": [
+        {
+          "slug": "docker_in_docker_service",
+          "title": "Docker-in-Docker Service",
+          "summary": "A job runs a docker:dind service.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "docker_socket_exposed",
+          "title": "Docker Socket Exposed",
+          "summary": "A job talks to the runner host's Docker daemon through /var/run/docker.sock, set as DOCKERHOST or used directly in the script.",
+          "severity": "critical",
+          "severities": [
+            "critical"
+          ]
+        },
+        {
+          "slug": "image_pull_policy_if_not_present",
+          "title": "Image Pull Policy If-Not-Present",
+          "summary": "A job or service image sets pullpolicy: if-not-present (or never).",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "deploy_job_without_runner_tags",
+          "title": "Deploy Job Without Runner Tags",
+          "summary": "A job that deploys to an environment sets no runner tags, so it runs on any runner that accepts untagged jobs.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Supply Chain",
+      "id": "supply-chain",
+      "checks": [
+        {
+          "slug": "unpinned_project_include",
+          "title": "Unpinned Project Include",
+          "summary": "An include: project has no ref (so it follows the other project's default branch) or a branch or tag as its ref.",
+          "severity": "high",
+          "severities": [
+            "high",
+            "medium"
+          ]
+        },
+        {
+          "slug": "short_sha_include_ref",
+          "title": "Short SHA Include Ref",
+          "summary": "An include: project is pinned to an abbreviated commit SHA.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        },
+        {
+          "slug": "remote_include_without_integrity",
+          "title": "Remote Include Without Integrity",
+          "summary": "An include: remote (or a bare URL in include) has no integrity hash.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "insecure_remote_include",
+          "title": "Insecure Remote Include",
+          "summary": "An include: remote is fetched over plain HTTP.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "unpinned_component",
+          "title": "Unpinned Component",
+          "summary": "A CI/CD component is included at ~latest, a branch, or a partial version.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "unpinned_image",
+          "title": "Unpinned Image",
+          "summary": "A job or service image has no tag or uses latest.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "image_without_digest",
+          "title": "Image Without Digest",
+          "summary": "A deploy or release job runs an image pinned by tag but not by digest.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "unpinned_npm_packages",
+          "title": "Unpinned npm Packages",
+          "summary": "A job installs npm packages by name without an exact version (npm install lodash).",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "unpinned_python_packages",
+          "title": "Unpinned Python Packages",
+          "summary": "A job installs Python packages without an exact version (pip install requests).",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "curl_pipe_shell",
+          "title": "Curl Piped to Shell",
+          "summary": "A job downloads a script and pipes it straight into a shell or interpreter (curl ... | bash).",
+          "severity": "critical",
+          "severities": [
+            "critical"
+          ]
+        },
+        {
+          "slug": "unverified_download",
+          "title": "Unverified Download",
+          "summary": "A job downloads a file and then executes, installs or unpacks it without checking a checksum or signature.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "obfuscated_execution",
+          "title": "Obfuscated Execution",
+          "summary": "A job decodes base64 or hex and executes the result (base64 -d | sh, eval \"$(... | base64 -d)\", xxd -r | sh, or Python exec of decoded data).",
+          "severity": "critical",
+          "severities": [
+            "critical"
+          ]
+        },
+        {
+          "slug": "inconsistent_include_versions",
+          "title": "Inconsistent Include Versions",
+          "summary": "The same project or component is included at two or more different refs or versions.",
+          "severity": "low",
+          "severities": [
+            "low"
+          ]
+        },
+        {
+          "slug": "unpinned_repository_clone",
+          "title": "Unpinned Repository Clone",
+          "summary": "A job clones another repository and uses it without checking out a fixed commit.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "extra_index_url",
+          "title": "pip Extra Index URL",
+          "summary": "pip is configured with --extra-index-url (or PIPEXTRAINDEXURL). pip then looks up every package on both indexes and installs the highest version it finds, so anyone\u2026",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Artifacts & Cache",
+      "id": "artifacts-cache",
+      "checks": [
+        {
+          "slug": "broad_artifact_paths",
+          "title": "Broad Artifact Paths",
+          "summary": "A job uploads the whole workspace (., , , $CIPROJECTDIR) or every untracked file (untracked: true) as artifacts.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "sensitive_files_in_artifacts",
+          "title": "Sensitive Files in Artifacts",
+          "summary": "A job lists credential files in artifacts:paths: .env files, private keys and certificates, kubeconfigs, Docker, npm, pip or netrc credentials, cloud credential\u2026",
+          "severity": "critical",
+          "severities": [
+            "critical"
+          ]
+        },
+        {
+          "slug": "long_artifact_expiry",
+          "title": "Long Artifact Expiry",
+          "summary": "A job keeps its artifacts for more than 90 days, or forever (expirein: never).",
+          "severity": "low",
+          "severities": [
+            "low"
+          ]
+        },
+        {
+          "slug": "unprotected_cache",
+          "title": "Unprotected Cache",
+          "summary": "A job sets cache:unprotect: true.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "deploy_job_downloads_all_artifacts",
+          "title": "Deploy Job Downloads All Artifacts",
+          "summary": "A deploy job sets neither needs nor dependencies, so it downloads the artifacts of every job in earlier stages.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        },
+        {
+          "slug": "untrusted_artifact_to_deploy",
+          "title": "Untrusted Artifact to Deploy",
+          "summary": "A deploy job consumes artifacts (through needs or dependencies) from a job that also runs in merge request pipelines.",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Deployments",
+      "id": "deployments",
+      "checks": [
+        {
+          "slug": "deploy_from_any_ref",
+          "title": "Deploy from Any Ref",
+          "summary": "A job that deploys to production is not limited to the default branch, tags or protected refs: it has no rules/only that restrict it, or its rules allow merge request\u2026",
+          "severity": "high",
+          "severities": [
+            "high"
+          ]
+        },
+        {
+          "slug": "deploy_without_resource_group",
+          "title": "Deploy Without Resource Group",
+          "summary": "A deploy job has no resourcegroup.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        },
+        {
+          "slug": "dynamic_environment_without_stop",
+          "title": "Dynamic Environment Without Stop",
+          "summary": "A job creates a per-branch environment (its name contains a variable, such as review/$CICOMMITREFSLUG) with neither an onstop job nor autostopin.",
+          "severity": "medium",
+          "severities": [
+            "medium"
+          ]
+        }
+      ]
+    }
+  ]
+}

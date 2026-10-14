@@ -3,7 +3,8 @@
 A rule lives in ``rules/<platform>/checks/<issue_type>.py`` (for example
 ``rules/github_actions/checks/secrets_inherit.py``), named after the issue type
 it reports, which is also the name of its docs page and its test file. Ids are
-unique across platforms because the docs URLs are flat.
+unique within a platform; each platform has its own docs section
+(``DOCS_SECTIONS``), so the same id can exist on two platforms.
 
     RULE = Rule(
         id="secrets_inherit",
@@ -16,12 +17,13 @@ unique across platforms because the docs URLs are flat.
     def check(workflow):
         return [RULE.issue("...", job=job_name, evidence={...})]
 
-A rule can check three kinds of target, each registered with its own decorator
+A rule can check these kinds of target, each registered with its own decorator
 and given its own inputs, which the function asks for by parameter name:
 
-* ``@RULE.check``            a workflow file: ``SCOPES["workflow"]``
-* ``@RULE.action_check``     an action's ``action.yml``: ``SCOPES["action"]``
+* ``@RULE.check``            a GitHub Actions workflow file: ``SCOPES["workflow"]``
+* ``@RULE.action_check``     a GitHub action's ``action.yml``: ``SCOPES["action"]``
 * ``@RULE.repository_check`` every workflow of a repository: ``SCOPES["repository"]``
+* ``@RULE.pipeline_check``   a GitLab CI/CD configuration: ``SCOPES["pipeline"]``
 
 Check functions may be async. ``locate`` lists the strings to search for, in
 order, near the issue's job to give a workflow issue a line number; a rule that
@@ -34,17 +36,21 @@ import pkgutil
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from rules.lines import find_line_number
+from rules.common.lines import find_line_in_block, find_line_number
 
-DOCS_URL = "https://actsense.dev/vulnerabilities/"
+DOCS_SITE = "https://actsense.dev/"
+# Docs section that holds each platform's check pages.
+DOCS_SECTIONS = {"github_actions": "vulnerabilities", "gitlab_ci": "gitlab"}
 SEVERITIES = ("critical", "high", "medium", "low")
 SCOPES = {
     "workflow": ("workflow", "content", "client", "current_repo", "is_public_repo"),
     "action": ("action_ref", "action_yml", "action_content", "dockerfile_content"),
     "repository": ("workflow_actions",),
+    "pipeline": ("pipeline", "content"),
 }
 
-_RULES: Dict[str, "Rule"] = {}
+# (platform, id) -> rule
+_RULES: Dict[tuple, "Rule"] = {}
 _loaded_platforms: set = set()
 
 
@@ -61,6 +67,8 @@ class Rule:
     types: Sequence[str] = ()
     # Run the check in a worker thread, for checks that wait on a subprocess.
     blocking: bool = False
+    # Set from the module path when the first check registers.
+    platform: str = "github_actions"
     checks: Dict[str, Callable[..., Any]] = field(default_factory=dict)
     find_line: Optional[Callable[[Dict[str, Any], str], Optional[int]]] = None
 
@@ -71,7 +79,7 @@ class Rule:
 
     @property
     def docs_url(self) -> str:
-        return DOCS_URL + self.id
+        return f"{DOCS_SITE}{DOCS_SECTIONS[self.platform]}/{self.id}"
 
     def _register(self, scope: str, func: Callable[..., Any]) -> Callable[..., Any]:
         unknown = set(inspect.signature(func).parameters) - set(SCOPES[scope])
@@ -79,10 +87,13 @@ class Rule:
             raise TypeError(f"Rule '{self.id}' asks for unknown inputs {sorted(unknown)}; choose from {SCOPES[scope]}")
         if scope in self.checks:
             raise ValueError(f"Rule '{self.id}' registers two {scope} checks")
-        if _RULES.get(self.id, self) is not self:
+        module = func.__module__.split(".")
+        if len(module) > 2 and module[0] == "rules" and module[1] in DOCS_SECTIONS:
+            self.platform = module[1]
+        if _RULES.get((self.platform, self.id), self) is not self:
             raise ValueError(f"Rule '{self.id}' is registered twice")
         self.checks[scope] = func
-        _RULES[self.id] = self
+        _RULES[(self.platform, self.id)] = self
         return func
 
     def check(self, func: Callable[..., Any]) -> Callable[..., Any]:
@@ -96,6 +107,10 @@ class Rule:
     def repository_check(self, func: Callable[..., Any]) -> Callable[..., Any]:
         """Register ``func`` as this rule's whole-repository check. Returns it unchanged."""
         return self._register("repository", func)
+
+    def pipeline_check(self, func: Callable[..., Any]) -> Callable[..., Any]:
+        """Register ``func`` as this rule's GitLab CI/CD configuration check. Returns it unchanged."""
+        return self._register("pipeline", func)
 
     def line_finder(self, func: Callable[[Dict[str, Any], str], Optional[int]]) -> Callable[..., Any]:
         """Register ``func(issue, content)`` to find a workflow issue's line instead of ``locate``."""
@@ -134,8 +149,16 @@ class Rule:
     def line_number(self, issue: Dict[str, Any], content: str) -> Optional[int]:
         if self.find_line:
             return self.find_line(issue, content)
+        job = issue.get("job")
+        if self.platform == "gitlab_ci" and job:
+            # GitLab jobs are top-level keys; search inside the job's own block.
+            for term in self.locate:
+                line = find_line_in_block(content, job, term)
+                if line and content.split("\n")[line - 1].lower().find(term.lower()) >= 0:
+                    return line
+            return find_line_in_block(content, job, f"{job}:")
         for term in self.locate:
-            line = find_line_number(content, term, issue.get("job"))
+            line = find_line_number(content, term, job)
             if line:
                 return line
         return None
@@ -180,8 +203,7 @@ def all_rules(platform: str = "github_actions") -> List[Rule]:
         for module in pkgutil.iter_modules(checks.__path__):
             importlib.import_module(f"{package}.{module.name}")
         _loaded_platforms.add(platform)
-    return [rule for _, rule in sorted(_RULES.items())
-            if any(func.__module__.startswith(package + ".") for func in rule.checks.values())]
+    return [rule for (rule_platform, _), rule in sorted(_RULES.items()) if rule_platform == platform]
 
 
 def rules_for(scope: str, platform: str = "github_actions") -> List[Rule]:

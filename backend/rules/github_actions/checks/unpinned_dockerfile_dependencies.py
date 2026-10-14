@@ -6,7 +6,7 @@ package versions.
 import re
 
 from rules.github_actions.helpers.actions import action_runs
-from rules.github_actions.helpers.packages import pip_unpinned_packages
+from rules.common.packages import pip_unpinned_packages
 from rules.registry import Rule
 
 RULE = Rule(

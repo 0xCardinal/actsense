@@ -6,7 +6,7 @@ checkout under it.
 """
 from rules.github_actions.checks import insecure_pull_request_target
 from rules.github_actions.helpers.workflow import on_events
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

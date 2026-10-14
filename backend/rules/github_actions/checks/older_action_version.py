@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from rules.github_actions.helpers.actions import action_display_name, collect_action_refs
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

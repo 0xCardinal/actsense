@@ -22,3 +22,23 @@ def find_line_number(content: str, search_text: str, context: Optional[str] = No
             else:
                 return i
     return None
+
+
+def find_line_in_block(content: str, block: str, search_text: str) -> Optional[int]:
+    """The first line containing ``search_text`` inside top-level YAML key ``block``.
+
+    Falls back to the line of ``block:`` itself, or None if there is no such key.
+    """
+    if not content or not block:
+        return None
+    lines = content.split('\n')
+    start = next((i for i, line in enumerate(lines) if line.rstrip().startswith(f"{block}:") or line.startswith(f'"{block}":')), None)
+    if start is None:
+        return None
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break  # next top-level key
+        if search_text.lower() in line.lower():
+            return i + 1
+    return start + 1

@@ -4,9 +4,9 @@ Each run can install a different (possibly compromised) release. Local paths,
 tarballs and URLs are not reported.
 """
 from rules.github_actions.helpers.actions import composite_workflow
-from rules.github_actions.helpers.packages import npm_unpinned_packages
+from rules.common.packages import npm_unpinned_packages
 from rules.github_actions.helpers.workflow import iter_run_steps
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

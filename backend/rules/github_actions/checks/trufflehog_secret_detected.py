@@ -9,7 +9,7 @@ import os
 import subprocess
 import tempfile
 
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

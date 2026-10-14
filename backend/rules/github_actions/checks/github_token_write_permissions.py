@@ -4,7 +4,7 @@ High at workflow level, where every job inherits them; medium on a single job.
 ``write-all`` is reported by github_token_write_all instead.
 """
 from rules.github_actions.helpers.workflow import iter_jobs
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

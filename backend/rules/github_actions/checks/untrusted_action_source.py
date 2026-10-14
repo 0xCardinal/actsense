@@ -5,7 +5,7 @@ names); actions referenced by a branch are reported by
 untrusted_action_unpinned instead.
 """
 from rules.github_actions.helpers.actions import action_display_name, is_branch_ref, third_party_steps
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(

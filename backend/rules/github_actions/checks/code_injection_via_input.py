@@ -9,7 +9,7 @@ import re
 
 from rules.github_actions.helpers.actions import composite_issues, composite_workflow
 from rules.github_actions.helpers.workflow import event_inputs, input_used_in_run_command
-from rules.lines import find_line_number
+from rules.common.lines import find_line_number
 from rules.registry import Rule
 
 RULE = Rule(
