@@ -30,6 +30,8 @@ import exporters
 import reports
 import remediation
 from involved_lines import involved_lines
+from file_fix import file_fix
+from related_files import related_files
 import pin_client
 import validation
 from findings import iter_findings
@@ -1747,6 +1749,10 @@ async def finding_detail(analysis_id: str, fingerprint: str):
         # The workflow file and the lines this finding involves, for the side-by-side fix view.
         "source": (match["node"].get("metadata") or {}).get("content"),
         "involved": involved_lines(issue, (match["node"].get("metadata") or {}).get("content")),
+        # The fix written against this file, when actsense knows how; else the docs example in "fix".
+        "file_fix": file_fix(issue, (match["node"].get("metadata") or {}).get("content")),
+        # Other workflow files in the analysis this finding depends on (callers, triggers, users of an action).
+        "chain": related_files(analysis, match["node"], issue),
         "related": [
             {"fingerprint": f["issue"].get("fingerprint"), "node": f["node"].get("label") or f["node"].get("id"),
              "job": f["issue"].get("job"), "line_number": f["issue"].get("line_number"),

@@ -4,13 +4,20 @@ import { rating, score, splitSource } from '../exploitPaths'
 import { CodeBlock } from './FindingPage'
 import './PathFixView.css'
 
-// Fix view: pick a path, and its finding's workflow file is shown with the
-// lines it involves highlighted (trigger, condition, flagged line, permissions,
-// secrets), next to the fix from the check's docs page. Lines far from any
-// highlight are folded so the file reads at a glance.
-const ROLES = ['trigger', 'condition', 'finding', 'permissions', 'secret']
-const ROLE_LABEL = { trigger: 'Trigger', condition: 'Condition', finding: 'Flagged line', permissions: 'Permissions', secret: 'Secret' }
+// Fix view: pick a path, then read one finding top to bottom: what was
+// flagged, the workflow file with the lines it involves highlighted and a note
+// on why each matters, the change to make (applied to this file when actsense
+// can work it out), and any other workflow the finding depends on (the one
+// that triggers it, its callers, or the workflows using an action).
+const ROLES = ['trigger', 'condition', 'finding', 'permissions', 'secret', 'link', 'artifact']
+const ROLE_LABEL = {
+  trigger: 'Trigger', condition: 'Condition', finding: 'Flagged line', permissions: 'Permissions',
+  secret: 'Secret', link: 'Link', artifact: 'Artifact',
+}
 const AROUND = 2
+// Files that lead into the finding's file come before it; files it calls come after.
+const UPSTREAM = new Set(['Triggered by', 'Called by', 'Used by'])
+const CONNECTOR = { 'Triggered by': 'then runs', 'Called by': 'calls', 'Used by': 'uses the action in', Calls: 'calls' }
 
 const findingKey = (f) => f.fingerprint || `${f.nodeId}|${f.type}|${f.message}`
 
@@ -32,108 +39,163 @@ function useFindingDetail(analysisId, fingerprint) {
   return state
 }
 
-// Visible line ranges: every involved line with a little context; the rest folds.
-function segments(total, involved, expanded) {
-  const show = new Set()
-  for (const { line } of involved) {
-    for (let n = Math.max(1, line - AROUND); n <= Math.min(total, line + AROUND); n++) show.add(n)
-  }
-  const out = []
-  let n = 1
-  while (n <= total) {
-    if (show.has(n) || expanded.has(n)) {
-      const start = n
-      while (n <= total && (show.has(n) || expanded.has(n))) n++
-      out.push({ kind: 'lines', start, end: n - 1 })
-    } else {
-      const start = n
-      while (n <= total && !show.has(n) && !expanded.has(n)) n++
-      out.push({ kind: 'fold', start, end: n - 1 })
+// Rows to show: involved and changed rows with a little context; the rest folds.
+function visibleRows(rows, involvedByLine, expanded) {
+  const keep = new Set()
+  rows.forEach((row, i) => {
+    if (row.kind !== 'same' || involvedByLine.has(row.old)) {
+      for (let k = Math.max(0, i - AROUND); k <= Math.min(rows.length - 1, i + AROUND); k++) keep.add(k)
     }
+  })
+  const parts = []
+  let i = 0
+  while (i < rows.length) {
+    const shown = keep.has(i) || expanded.has(i)
+    const start = i
+    while (i < rows.length && (keep.has(i) || expanded.has(i)) === shown) i++
+    parts.push({ kind: shown ? 'rows' : 'fold', start, end: i - 1 })
   }
-  return out
+  return parts
 }
 
-function SourceView({ source, involved, file }) {
+function AnnotatedFile({ file, relation, summary, rows, involved, fixSummary }) {
   const [expanded, setExpanded] = useState(() => new Set())
-  const lines = useMemo(() => source.split('\n'), [source])
-  const roleOf = useMemo(() => new Map(involved.map(i => [i.line, i.role])), [involved])
-  const present = ROLES.filter(r => involved.some(i => i.role === r))
-  const parts = segments(lines.length, involved, expanded)
+  const involvedByLine = useMemo(() => new Map(involved.map(i => [i.line, i])), [involved])
+  const parts = visibleRows(rows, involvedByLine, expanded)
+  const roles = ROLES.filter(r => involved.some(i => i.role === r))
+  const hasChanges = rows.some(r => r.kind !== 'same')
 
   const unfold = (start, end) => setExpanded(prev => {
     const next = new Set(prev)
-    for (let n = start; n <= end; n++) next.add(n)
+    for (let k = start; k <= end; k++) next.add(k)
     return next
   })
 
   return (
     <figure className="pf-source">
       <figcaption className="pf-source-bar">
-        <code>{file}</code>
+        <span className="pf-file">
+          {relation && <span className="pf-relation">{relation}</span>}
+          <code>{file}</code>
+        </span>
         <span className="pf-legend">
-          {present.map(r => <span key={r} className={`pf-key role-${r}`}>{ROLE_LABEL[r]}</span>)}
+          {roles.map(r => <span key={r} className={`pf-key role-${r}`}>{ROLE_LABEL[r]}</span>)}
+          {hasChanges && <span className="pf-key pf-key-del">Remove</span>}
+          {hasChanges && <span className="pf-key pf-key-add">Add</span>}
         </span>
       </figcaption>
-      <div className="pf-code" role="table" aria-label={`${file} with involved lines highlighted`}>
+      {summary && <p className="pf-file-summary">{summary}</p>}
+      {fixSummary && <p className="pf-file-summary pf-fix-summary"><strong>Suggested change.</strong> {fixSummary}</p>}
+      <div className="pf-code" role="table" aria-label={`${file}, annotated`}>
         {parts.map(part => part.kind === 'fold' ? (
           <button key={`f${part.start}`} type="button" className="pf-fold" onClick={() => unfold(part.start, part.end)}>
-            {part.end - part.start + 1} unchanged line{part.end === part.start ? '' : 's'}
+            {part.end - part.start + 1} more line{part.end === part.start ? '' : 's'}
           </button>
-        ) : (
-          Array.from({ length: part.end - part.start + 1 }, (_, i) => {
-            const n = part.start + i
-            const role = roleOf.get(n)
-            return (
-              <div key={n} className={`pf-line ${role ? `role-${role}` : ''}`} role="row">
-                <span className="pf-num" role="cell">{n}</span>
-                <span className="pf-tag" role="cell">{role ? ROLE_LABEL[role] : ''}</span>
-                <span className="pf-text" role="cell">{lines[n - 1] || ' '}</span>
+        ) : rows.slice(part.start, part.end + 1).map((row, offset) => {
+          const index = part.start + offset
+          const mark = row.kind === 'same' ? involvedByLine.get(row.old) : null
+          const roleClass = mark ? `role-${mark.role}` : ''
+          return (
+            <React.Fragment key={index}>
+              <div className={`pf-line is-${row.kind} ${roleClass}`} role="row">
+                <span className="pf-num" role="cell">{row.kind === 'add' ? '+' : row.old}</span>
+                <span className="pf-tag" role="cell">
+                  {mark ? mark.label : row.kind === 'add' ? 'Add' : row.kind === 'del' ? 'Remove' : ''}
+                </span>
+                <span className="pf-text" role="cell">{row.text || ' '}</span>
               </div>
-            )
-          })
-        ))}
+              {mark?.note && (
+                <div className={`pf-note ${roleClass}`} role="note">{mark.note}</div>
+              )}
+            </React.Fragment>
+          )
+        }))}
       </div>
     </figure>
   )
 }
+
+const rowsFor = (source) => String(source || '').split('\n').map((text, i) => ({ kind: 'same', old: i + 1, text }))
 
 function FixDetail({ finding, onIssueSelect }) {
   const { analysisId } = useDismissals()
   const { status, data } = useFindingDetail(analysisId, finding?.fingerprint)
   if (!finding) return null
   const recommendation = String(finding.recommendation || '').replace(/\s*See: https?:\/\/\S+$/, '')
+  const chain = data?.chain || []
+  const upstream = chain.filter(c => UPSTREAM.has(c.relation))
+  const downstream = chain.filter(c => !UPSTREAM.has(c.relation))
+  const connector = (relation) => (
+    <div className="pf-connector" aria-hidden="true">
+      <svg width="12" height="18" viewBox="0 0 12 18" fill="none"><path d="M6 1v15m0 0-4-4m4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      <span>{CONNECTOR[relation] || relation}</span>
+    </div>
+  )
 
   return (
     <div className="pf-detail" key={findingKey(finding)}>
-      <div className="pf-columns">
-        <section className="pf-col" aria-label="Workflow file">
-          <h3 className="pf-heading">In the workflow</h3>
-          {status === 'loading' && <div className="pf-skeleton" aria-hidden="true"><span /><span /><span /></div>}
-          {status === 'error' && <p className="pf-muted">Could not load this finding's details.</p>}
-          {status === 'ready' && (data.source ? (
-            <SourceView source={data.source} involved={data.involved || []} file={data.file || finding.nodeLabel} />
+      <section className="pf-flagged" aria-label="What was flagged">
+        <p>{finding.message}</p>
+        <button type="button" className="pf-open" onClick={() => onIssueSelect?.(finding)}>
+          Open finding
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 8h10m0 0L9 4m4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </section>
+
+      {status === 'loading' && <div className="pf-skeleton" aria-hidden="true"><span /><span /><span /></div>}
+      {status === 'error' && <p className="pf-muted">Could not load this finding's details.</p>}
+      {status === 'idle' && <p className="pf-muted">Workflow lines are available for saved repository and action audits.</p>}
+
+      {status === 'ready' && (
+        <div className="pf-chain">
+          {upstream.map(entry => (
+            <React.Fragment key={`${entry.relation}-${entry.file}`}>
+              <AnnotatedFile file={entry.file} relation={entry.relation} summary={entry.summary}
+                rows={rowsFor(entry.source)} involved={entry.involved || []} />
+              {connector(entry.relation)}
+            </React.Fragment>
+          ))}
+
+          {data.source ? (
+            <AnnotatedFile
+              file={data.file || finding.nodeLabel}
+              relation={chain.length ? 'Finding' : null}
+              rows={data.file_fix?.rows || rowsFor(data.source)}
+              involved={data.involved || []}
+              fixSummary={data.file_fix?.summary}
+            />
           ) : (
             <p className="pf-muted">
-              This finding is on {finding.nodeLabel || 'a dependency'}, not on a workflow file in this analysis, so there are
-              no lines to show. Re-run the audit if this is an older analysis; newer ones keep each workflow's source.
+              {chain.length
+                ? `This finding is on ${finding.nodeLabel || 'a dependency'}; the workflows above are where it is used.`
+                : `This finding is on ${finding.nodeLabel || 'a dependency'}, not on a workflow file in this analysis. Re-run the audit if this is an older analysis; newer ones keep each workflow's source.`}
             </p>
-          ))}
-          {status === 'idle' && <p className="pf-muted">Workflow lines are available for saved repository and action audits.</p>}
-        </section>
+          )}
 
-        <section className="pf-col" aria-label="Fix">
-          <h3 className="pf-heading">Fix</h3>
-          <p className="pf-reco">{recommendation}</p>
-          {data?.fix && <CodeBlock language={data.fix.language} text={data.fix.text} />}
-          <button type="button" className="pf-open" onClick={() => onIssueSelect?.(finding)}>
-            Open finding
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M3 8h10m0 0L9 4m4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </section>
-      </div>
+          {downstream.map(entry => (
+            <React.Fragment key={`${entry.relation}-${entry.file}`}>
+              {connector(entry.relation)}
+              <AnnotatedFile file={entry.file} relation={entry.relation} summary={entry.summary}
+                rows={rowsFor(entry.source)} involved={entry.involved || []} />
+            </React.Fragment>
+          ))}
+
+          {!data.file_fix && (
+            <section className="pf-docs-fix" aria-label="Fix">
+              <h3 className="pf-heading">How to fix it</h3>
+              <p className="pf-reco">{recommendation}</p>
+              {data.fix && (
+                <>
+                  <p className="pf-muted pf-example-note">Example from the docs, not this file:</p>
+                  <CodeBlock language={data.fix.language} text={data.fix.text} />
+                </>
+              )}
+            </section>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -53,7 +53,8 @@ def involved_lines(issue: Dict[str, Any], content: Optional[str]) -> List[Dict[s
     found: Dict[int, str] = {}
 
     def mark(index: Optional[int], role: str) -> None:
-        if index is not None and 0 <= index < len(lines) and index not in found:
+        # Blank lines inside a block are left unmarked, so a highlight ends where the YAML does.
+        if index is not None and 0 <= index < len(lines) and index not in found and lines[index].strip():
             found[index] = role
 
     on_line = next((i for i, l in enumerate(lines) if re.match(r'^["\']?(on|true)["\']?\s*:', l)), None)
@@ -96,4 +97,47 @@ def involved_lines(issue: Dict[str, Any], content: Optional[str]) -> List[Dict[s
         for i in _block(lines, permissions):
             mark(i, "permissions")
 
-    return [{"line": i + 1, "role": role, "label": ROLE_LABEL[role]} for i, role in sorted(found.items())]
+    items = [{"line": i + 1, "role": role, "label": ROLE_LABEL[role]} for i, role in sorted(found.items())]
+    # One note per block of consecutive lines with the same role, on its last line.
+    for index, item in enumerate(items):
+        following = items[index + 1] if index + 1 < len(items) else None
+        if not following or following["role"] != item["role"] or following["line"] != item["line"] + 1:
+            note = _note(item["role"], issue, lines, item["line"])
+            if note:
+                item["note"] = note
+    return items
+
+
+def _first_sentence(text: str) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    match = re.match(r"(.+?[.!?])(\s|$)", text)
+    return match.group(1) if match else text
+
+
+def _note(role: str, issue: Dict[str, Any], lines: List[str], line: int) -> Optional[str]:
+    """Why a block of lines matters for this finding, in one or two sentences."""
+    path = issue.get("exploit_path") or {}
+    if role == "trigger":
+        triggers = path.get("triggers") or []
+        if triggers:
+            return (f"Starts on {', '.join(triggers)}, which people without write access can trigger. "
+                    "Everything below runs with this workflow's token and secrets.")
+        return "Only people who can push or run workflows can start this, so it is not reachable from outside."
+    if role == "condition":
+        gates = issue.get("gates") or []
+        if not gates:
+            return "This condition does not decide who can run the job, so it does not keep outsiders out."
+        return " ".join(f"{g.get('strength', '').capitalize()} gate: {g.get('note', '')}" for g in gates).strip()
+    if role == "finding":
+        return _first_sentence(issue.get("message")) or None
+    if role == "permissions":
+        scopes = [s for s in (path.get("write_scopes") or []) if s != "default"]
+        if scopes:
+            return (f"The job's token can write {', '.join(scopes)}. If the job does not need that, read-only "
+                    "permissions limit what a mistake here can change.")
+        return "Read-only token: this limits what the job can change."
+    if role == "secret":
+        names = path.get("secrets") or sorted(set(_SECRET_RE.findall(lines[line - 1])))
+        if names:
+            return f"{', '.join(names)} {'is' if len(names) == 1 else 'are'} available to this job."
+    return None

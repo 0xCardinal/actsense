@@ -8,6 +8,10 @@
   --role-finding: var(--sev-critical);
   --role-permissions: var(--sev-medium);
   --role-secret: var(--sev-high);
+  --role-link: var(--ink-3);
+  --role-artifact: var(--ink-3);
+  --pf-add: var(--sev-none);
+  --pf-del: var(--sev-critical);
   display: grid;
   grid-template-columns: 17rem minmax(0, 1fr);
   align-items: start;
@@ -121,14 +125,36 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-.pf-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 1.75rem;
-  align-items: start;
+.pf-flagged {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+.pf-flagged p {
+  flex: 1 1 28rem;
+  max-width: 72ch;
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--ink-2);
 }
 
-.pf-col { min-width: 0; }
+.pf-chain { display: flex; flex-direction: column; }
+
+.pf-connector {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0 0.5rem 1.25rem;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+
+.pf-docs-fix { margin-top: 1.5rem; }
+.pf-example-note { margin-top: 0.75rem; }
 
 .pf-heading {
   margin: 0 0 0.625rem;
@@ -159,6 +185,26 @@
   background: var(--surface-sunken);
 }
 .pf-source-bar code { font-family: var(--font-mono); font-size: 0.75rem; color: var(--ink-2); }
+.pf-file { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.pf-relation {
+  padding: 0.0625rem 0.4375rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-hover);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.pf-file-summary {
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.pf-fix-summary { background: color-mix(in srgb, var(--pf-add) 7%, transparent); }
+.pf-fix-summary strong { color: var(--ink); font-weight: 600; }
 
 .pf-legend { display: flex; flex-wrap: wrap; gap: 0.375rem; }
 
@@ -196,12 +242,35 @@
 .role-finding { --role: var(--role-finding); }
 .role-permissions { --role: var(--role-permissions); }
 .role-secret { --role: var(--role-secret); }
+.role-link { --role: var(--role-link); }
+.role-artifact { --role: var(--role-artifact); }
+.pf-key-add { --role: var(--pf-add); }
+.pf-key-del { --role: var(--pf-del); }
 
 .pf-line[class*='role-'] {
   border-left-color: var(--role);
   background: color-mix(in srgb, var(--role) 9%, transparent);
 }
 .pf-line.role-finding { background: color-mix(in srgb, var(--role) 14%, transparent); }
+.pf-line.is-add { border-left-color: var(--pf-add); background: color-mix(in srgb, var(--pf-add) 13%, transparent); }
+.pf-line.is-del { border-left-color: var(--pf-del); background: color-mix(in srgb, var(--pf-del) 9%, transparent); }
+.pf-line.is-del .pf-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--pf-del) 60%, transparent); color: var(--ink-3); }
+.pf-line.is-add .pf-tag { color: var(--pf-add); }
+.pf-line.is-del .pf-tag { color: var(--pf-del); }
+
+/* A note sits under the last line of a highlighted block, like a review comment. */
+.pf-note {
+  margin: 0.125rem 0.75rem 0.5rem 9.5rem;
+  padding: 0.4375rem 0.625rem;
+  border-left: 2px solid var(--role);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--surface-sunken);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  white-space: normal;
+  color: var(--ink-2);
+}
 
 .pf-num {
   padding-right: 0.75rem;
@@ -251,13 +320,12 @@
   color: var(--ink-2);
 }
 
-.pf-col .fp-code { margin-top: 0.875rem; }
+.pf-docs-fix .fp-code { margin-top: 0.5rem; }
 
 .pf-open {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  margin-top: 1rem;
   padding: 0.4375rem 0.75rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -293,10 +361,6 @@
   .pf-open:hover { background: var(--surface-hover); }
 }
 
-@media (max-width: 1280px) {
-  .pf-columns { grid-template-columns: minmax(0, 1fr); }
-}
-
 @media (max-width: 900px) {
   .pf { grid-template-columns: minmax(0, 1fr); }
   .pf-paths { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 1rem 0.75rem; }
@@ -304,6 +368,7 @@
   .pf-line { grid-template-columns: 2.25rem minmax(0, 1fr); }
   .pf-tag { display: none; }
   .pf-fold { padding-left: 2.25rem; }
+  .pf-note { margin-left: 2.25rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
