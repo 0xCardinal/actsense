@@ -2,6 +2,7 @@
 
 # actsense
 
+![Presented at Black Hat](https://img.shields.io/badge/Presented%20at-Black%20Hat-111111)
 [![Deployed on Cloudflare Pages](https://img.shields.io/badge/Deployed%20on-Cloudflare%20Pages-f38020?logo=cloudflare&logoColor=white)](https://actsense.dev)
 [![License: GPL-3.0](https://img.shields.io/github/license/0xCardinal/actsense)](https://opensource.org/licenses/GPL-3.0)
 [![AI-Assisted Development](https://img.shields.io/badge/AI-Assisted%20Development-blue)](https://github.com/0xCardinal/actsense)
@@ -22,6 +23,7 @@
 - 🔎 **Powerful Search**: Search security issues and assets with natural language queries (Cmd+K / Ctrl+K)
 - 📋 **Table Views**: View nodes and dependencies in organized table formats
 - 🔗 **Transitive Dependency Analysis**: Automatically resolves and audits all action dependencies
+- 🏢 **Organization Scans**: Enter an organization name, pick its repositories and scan them together, with an org-wide dashboard and an inventory of every action in use
 - 💾 **Analysis History**: Save and load previous analyses
 - 🔐 **Multiple Analysis Methods**: Use GitHub API, clone repositories locally, or analyze YAML directly
 - ✏️ **YAML Editor**: Paste and analyze workflow YAML directly with real-time validation

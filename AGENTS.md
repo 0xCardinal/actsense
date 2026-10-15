@@ -701,6 +701,25 @@ Downloads. The report and SARIF take each finding's fix and references from its 
 ### GET `/api/analyses/{id}/drift[?against=<id>]` and POST `/api/analyses/{id}/recheck`
 Drift against the previous scan of the target (stored with each analysis), or a re-audit at HEAD compared with this analysis.
 
+### GET `/api/orgs/{org}/repos`
+Repositories of an organization (falling back to a user account) for the repository picker, most recently pushed first, with `owner_type` (`organization` or `user`) and `private_included`. A user's listing holds only repositories they own, and their private ones only when the token is theirs (`/user/repos`). The token goes in the `X-GitHub-Token` header, never the URL.
+
+### POST `/api/audit/org` and `/api/audit/org/stream`
+Scan selected repositories of an organization or user: `{"org": "acme", "repositories": ["api", "acme/web"], "github_token": "...", "use_clone": false, "owner_type": "organization"}`. `owner_type` comes from the listing and only labels the scan. The stream sends `log`, one `progress` event per finished repository and a final `result`.
+
+### GET `/api/org-scans`, GET/DELETE `/api/org-scans/{id}`
+List, read or delete stored org scans. Reading one refreshes each repository's counts from its stored analysis, so later dismissals show.
+
+### GET `/api/org-scans/{id}/findings`
+Every finding and workflow file across the scan's repositories, read from the stored analyses (current dismissals apply). Each workflow file has its GitHub `url`, the `uses` it calls, and `findings`: the findings located in it, including those on the actions and images it uses. Each carries `location` (the GitHub file and `#L<line>` it comes from; findings on actions, images and packages point at the workflow line that uses them), `target` (the action at its pinned ref, for "via" findings) and `docs_url`. Findings mirrored onto several nodes appear once, by fingerprint. Each finding also has `cvss` (score), `cvss_vector`, `original_severity` (set when a gate lowered it), `verdict` (`true_positive`, `false_positive` or `unreviewed`) and `drift`.
+
+### GET `/api/org-scans/{id}/export?format=sarif|csv`
+Every repository's findings in one download: SARIF with one run per repository (each with `versionControlProvenance`), or CSV with a leading `repository` column.
+
+## Organization Scans
+
+`_run_org_scan()` in `main.py` runs the existing `audit_repository()` for each selected repository: at most `ORG_SCAN_CONCURRENCY` (4) at a time, at most `MAX_ORG_SCAN_REPOS` (200) per scan, all sharing one `GitHubClient` so common actions are fetched once. Each repository is stored through `_store_audit()`, the same path as a single audit (scoring, dismissals, verdicts, drift against the repository's previous analysis, archive), so graph, triage and history work unchanged, and the org scan record in `data/analyses/org_scans/` keeps each repository's status (`ok`, `no_workflows`, `error`, `skipped`), analysis id and counts, the totals, and an action inventory. One failing repository never stops the scan, and a workflow that could not be fetched marks its repository `error` rather than `no_workflows`. Once the GitHub rate limit is hit, repositories not yet started are `skipped` and the scan is saved with `rate_limited: true`. `backend/org_scan.py` holds the pure parts (input parsing, `summarize()`, `collect_findings()`, `build_action_inventory()`; each inventory entry has a `kind` (`action` or `reusable_workflow`) and a `publisher` (`internal`, `github` for `actions/` and `github/`, `allowlisted` for other trusted publishers in `config.yaml`, or `third_party`), and each ref lists its `usages` with file and line; the summary counts `workflow_files` and adds `max_cvss`, `gated_issues`, `verdict_counts`, and `drift_counts` summed over the `repositories_compared` that had a previous scan; each repository result carries its own `drift` counts or `null`), which ranks actions from untrusted publishers that are not pinned by SHA everywhere first, then actions used at more than one ref. In the UI, entering a bare name (`acme`, `@acme`, `github.com/acme`) opens the picker, and `?org-scan=<id>` links reopen a scan.
+
 ## Dismissed Findings
 
 `backend/dismissals.py` gives every issue a `fingerprint`: a hash of its node id, type, identifying fields and message, leaving out what shifts between runs (`line_number`, `latest_version`, `days_old`, `commit_date`, digits in the message). Dismissals are stored per audit target in `data/dismissals.json` and applied when an audit is built and whenever a stored analysis is read, so one dismissal covers every run of that target. A dismissed issue carries `"dismissed": {"reason", "dismissed_at"}` and is left out of `issue_count`, node `severity` and the statistics (`dismissed_issues` counts them). If you add a volatile field to an issue, add it to `_VOLATILE_FIELDS` or dismissals of that finding won't survive a re-run.

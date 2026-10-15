@@ -201,6 +201,40 @@ def to_verdicts(analysis: Dict[str, Any]) -> List[Dict[str, Any]]:
     return rows
 
 
+ORG_FORMATS = {k: FORMATS[k] for k in ("sarif", "csv")}
+
+
+def to_org_sarif(analyses: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One SARIF log for an org scan: a run per repository, so file paths stay relative to their own repo."""
+    runs = []
+    for analysis in analyses:
+        run = to_sarif(analysis)["runs"][0]
+        if analysis.get("repository"):
+            run["versionControlProvenance"] = [{"repositoryUri": f"https://github.com/{analysis['repository']}"}]
+        runs.append(run)
+    return {"$schema": SARIF_SCHEMA, "version": "2.1.0", "runs": runs}
+
+
+def to_org_csv(analyses: List[Dict[str, Any]]) -> str:
+    """Every repository's CSV rows in one file, with a leading ``repository`` column."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["repository", *CSV_COLUMNS])
+    for analysis in analyses:
+        rows = list(csv.reader(io.StringIO(to_csv(analysis))))[1:]
+        for row in rows:
+            writer.writerow([analysis.get("repository") or analysis.get("action") or "", *row])
+    return out.getvalue()
+
+
+def export_org(analyses: List[Dict[str, Any]], fmt: str) -> str:
+    if fmt == "sarif":
+        return json.dumps(to_org_sarif(analyses), indent=2)
+    if fmt == "csv":
+        return to_org_csv(analyses)
+    raise ValueError(f"Unknown org export format '{fmt}'; choose from {sorted(ORG_FORMATS)}")
+
+
 def export(analysis: Dict[str, Any], fmt: str) -> str:
     if fmt == "sarif":
         return json.dumps(to_sarif(analysis), indent=2)

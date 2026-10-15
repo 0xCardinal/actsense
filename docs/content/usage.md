@@ -1,24 +1,55 @@
 ---
 title: "Usage"
+layout: wide
 description: "A tour of the actsense app: start an audit, read the dependency graph, inspect findings, search, and fix a workflow."
 ---
 
 <p class="as-usage-lede">
-actsense audits a repository, a single action, or a workflow you paste in. It maps everything that workflow runs, audits each piece at the version it runs, and puts every finding on the node and line it came from. This page follows one audit from start to finish.
+actsense audits a repository, a single action, a whole organization, or a workflow you paste in. It maps everything that workflow runs, audits each piece at the version it runs, and puts every finding on the node and line it came from. This page follows one audit from start to finish.
 </p>
+
+<nav class="as-parts" aria-label="Parts of this page">
+  <a class="as-part as-part--all" href="#" data-part="all">
+    <span class="as-part-num" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="2" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/></svg></span>
+    <span class="as-part-text"><strong>Everything</strong><span>The whole tour, top to bottom</span></span>
+  </a>
+  <a class="as-part" href="#start-an-audit" data-part="start-an-audit">
+    <span class="as-part-num" aria-hidden="true">1</span>
+    <span class="as-part-text"><strong>Start an audit</strong><span>A repository, an action or pasted YAML</span></span>
+  </a>
+  <a class="as-part" href="#read-the-results" data-part="read-the-results">
+    <span class="as-part-num" aria-hidden="true">2</span>
+    <span class="as-part-text"><strong>Read the results</strong><span>Counts, severities and filters</span></span>
+  </a>
+  <a class="as-part" href="#explore-the-graph" data-part="explore-the-graph">
+    <span class="as-part-num" aria-hidden="true">3</span>
+    <span class="as-part-text"><strong>Explore the graph</strong><span>Every workflow, action and image it runs</span></span>
+  </a>
+  <a class="as-part" href="#inspect-a-node" data-part="inspect-a-node">
+    <span class="as-part-num" aria-hidden="true">4</span>
+    <span class="as-part-text"><strong>Inspect a node</strong><span>Findings, evidence, dismissing and sharing</span></span>
+  </a>
+  <a class="as-part" href="#search-and-tables" data-part="search-and-tables">
+    <span class="as-part-num" aria-hidden="true">5</span>
+    <span class="as-part-text"><strong>Search and tables</strong><span>Search findings, paths and nodes</span></span>
+  </a>
+  <a class="as-part" href="#fix-a-workflow" data-part="fix-a-workflow">
+    <span class="as-part-num" aria-hidden="true">6</span>
+    <span class="as-part-text"><strong>Fix a workflow</strong><span>Line-level fixes and pinning</span></span>
+  </a>
+  <a class="as-part" href="#scan-an-organization" data-part="scan-an-organization">
+    <span class="as-part-num" aria-hidden="true">7</span>
+    <span class="as-part-text"><strong>Scan an organization</strong><span>Many repositories, one dashboard</span></span>
+  </a>
+  <a class="as-part" href="#good-to-know" data-part="good-to-know">
+    <span class="as-part-num" aria-hidden="true">8</span>
+    <span class="as-part-text"><strong>Good to know</strong><span>Themes, local data and the API</span></span>
+  </a>
+</nav>
 
 {{< demo-video >}}
 The whole flow in 35 seconds: audit a repository, filter to critical findings, open one, and fix the workflow in the editor. The screenshots below come from an audit of the same repository, `step-security/github-actions-goat`, and follow your light or dark theme.
 {{< /demo-video >}}
-
-<nav class="as-tour" aria-label="On this page">
-  <a href="#start-an-audit"><span>1</span>Start an audit</a>
-  <a href="#read-the-results"><span>2</span>Read the results</a>
-  <a href="#explore-the-graph"><span>3</span>Explore the graph</a>
-  <a href="#inspect-a-node"><span>4</span>Inspect a node</a>
-  <a href="#search-and-tables"><span>5</span>Search and tables</a>
-  <a href="#fix-a-workflow"><span>6</span>Fix a workflow</a>
-</nav>
 
 ## Start an audit
 
@@ -32,6 +63,7 @@ The start screen. The **Try** chips run example audits.
 | --- | --- |
 | `owner/repo`<br>`https://github.com/owner/repo` | Every workflow in `.github/workflows`, plus the actions, reusable workflows and images they use |
 | `owner/repo@ref`<br>`actions/checkout@v4` | That one action at that ref, plus its own dependencies |
+| `org` or `user`<br>`https://github.com/org` | The repositories you pick from that organization or user. See [Scan an organization](#scan-an-organization) |
 | **Secure workflow** | A workflow you paste in. See [Fix a workflow](#fix-a-workflow) |
 
 The two options below the input:
@@ -212,6 +244,47 @@ Findings on a `pull_request_target` workflow, each with a fix you can apply.
 </ol>
 
 Pinning fixes replace tags with commit SHAs and image tags with digests. They are resolved through [pin.](https://pin.actsense.dev), with the GitHub API as a fallback, so pinning works without a token. When a pin can't be resolved, the fix is marked **manual** and contains a `<SHA>` or `<digest>` placeholder for you to fill in. **Apply All Fixes** skips these.
+
+## Scan an organization
+
+Type an organization or user name on its own (`my-org`, `@my-org` or `https://github.com/my-org`). The input is marked **Owner** and the button reads **Find repos**. actsense asks GitHub which kind of account it is and labels the scan **Organization scan** or **User scan**.
+
+For a user, only the repositories that user owns are listed, not ones in organizations they belong to: scan those organizations by their own name. A user's private repositories are listed only when the token belongs to that user. For an organization, private repositories are listed whenever your token can see them.
+
+<ol class="as-steps as-steps--stack">
+  <li>
+    <span class="as-step-num">1</span>
+    <h3>Choose repositories</h3>
+    <p>actsense lists the organization's repositories, most recently pushed first. Everything except forks and archived repositories starts selected. Filter by name, include forks or archived repositories, and scan up to 200 at a time.</p>
+  </li>
+  <li>
+    <span class="as-step-num">2</span>
+    <h3>Scan</h3>
+    <p>Four repositories are audited at a time, each exactly as a single repository audit would be. Each row shows <strong>Queued</strong>, <strong>Scanning</strong> and then its result. A repository that fails is reported and the scan carries on.</p>
+  </li>
+  <li>
+    <span class="as-step-num">3</span>
+    <h3>Review the organization</h3>
+    <p>The summary counts findings across every repository. Three tabs break it down:</p>
+  </li>
+</ol>
+
+<div class="as-ui-list">
+  <div>
+    <strong>Repositories</strong>
+    <p>Every scanned repository, riskiest first, with its findings by severity. Expand a row to list its workflow files, each with its findings, a GitHub link and a <strong>Graph</strong> link, or click the row to open the repository's dependency graph; <strong>Back to scan</strong> in the sidebar returns here.</p>
+  </div>
+  <div>
+    <strong>Findings</strong>
+    <p>Every finding across the organization, grouped by rule or by repository, with search and severity filters. Each one links to the workflow file and line on GitHub, the action it comes through, and how to fix it. Click a finding to open it in the same side panel as the graph, where you can dismiss it, or use <strong>Graph</strong> to jump to it in the repository's graph.</p>
+  </div>
+  <div>
+    <strong>Inventory</strong>
+    <p>Everything in the scanned CI: every workflow file, and every action and reusable workflow they call with <code>uses:</code>. Actions are labelled by publisher: <strong>Internal</strong> (the organization's own, <strong>Own</strong> for a user), <strong>GitHub</strong> (<code>actions/</code> and <code>github/</code>), <strong>Third party · allowlisted</strong> (another publisher on the trusted list in <code>backend/config.yaml</code>, such as <code>docker/</code>) or <strong>Third party</strong>. The dropdowns filter by kind, publisher, pinning and refs. Expand an action to see each ref and every file and line that uses it, or a workflow file to see what it calls. <strong>Graph</strong> opens the repository's graph at that workflow or action; an action used in several repositories has one per usage.</p>
+  </div>
+</div>
+
+Each repository is saved as an ordinary analysis, so dismissals and history work as they do for a single repository. **Copy link** shares the organization view. Scanning many repositories needs a [GitHub token](#start-an-audit): without one, GitHub's limit of 60 requests an hour runs out after a few repositories, and the rest are marked **Skipped** so you can scan them again.
 
 ## Good to know
 

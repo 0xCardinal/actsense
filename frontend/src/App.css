@@ -599,6 +599,15 @@
   pointer-events: none;
 }
 
+/* "Find repos" is wider than "Audit", so the badge and text sit further left. */
+.input-form--hero .audit-input.has-kind.is-org {
+  padding-right: 200px !important;
+}
+
+.input-kind--inline.org {
+  right: 132px;
+}
+
 .input-form--hero .field-error {
   padding: 0 6px;
 }
@@ -630,6 +639,9 @@
   }
   .input-form--hero .audit-input.has-kind {
     padding-right: 100px !important;
+  }
+  .input-form--hero .audit-input.has-kind.is-org {
+    padding-right: 128px !important;
   }
 }
 
@@ -840,11 +852,23 @@
   box-shadow: var(--shadow-xs), var(--bevel);
 }
 
+.home-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  margin-top: 12px;
+}
+
+.home-meta-sep {
+  color: var(--ink-4);
+}
+
 .home-platform {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 12px;
   font-size: 0.8125rem;
   color: var(--ink-3);
 }
@@ -856,4 +880,36 @@
 .home-platform strong {
   color: var(--ink);
   font-weight: 600;
+}
+
+/* The Black Hat wordmark in the text colour: a white PNG used as a mask, so
+   one file works on both themes. 364x105 source, shown 13px tall. */
+.home-bh-logo {
+  display: inline-block;
+  width: 45px;
+  height: 13px;
+  background-color: var(--ink);
+  -webkit-mask: url("./assets/blackhat.png") center / contain no-repeat;
+  mask: url("./assets/blackhat.png") center / contain no-repeat;
+}
+
+.org-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 16px 8px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.org-back:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
