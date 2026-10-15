@@ -10,6 +10,7 @@ import TransitiveDependenciesTable from './components/TransitiveDependenciesTabl
 import NodesTable from './components/NodesTable'
 import IssuesTable from './components/IssuesTable'
 import IssueDetailsModal from './components/IssueDetailsModal'
+import FindingPage from './components/FindingPage'
 import SearchOverlay from './components/SearchOverlay'
 import SearchResultsPage from './components/SearchResultsPage'
 import YAMLEditorPanel from './components/YAMLEditorPanel'
@@ -229,13 +230,59 @@ function App() {
     })
   }, [visibleGraph])
 
-  const handleIssueSelect = useCallback((issue) => {
+  // A finding opens as its own page over the current view. It gets a history
+  // entry, so the browser's Back button returns to where it was opened from.
+  const findingFromHistory = useRef(false)
+  const handleIssueSelect = useCallback((issue, { replace = false } = {}) => {
     setSelectedNode(null)
+    setShowSearchResults(false)
     setSelectedIssue({
       ...issue,
       otherInstances: findOtherIssueInstances(issue),
     })
+    const state = { actsenseFinding: issue?.fingerprint || true }
+    if (replace || findingFromHistory.current) {
+      window.history.replaceState(state, '')
+    } else {
+      window.history.pushState(state, '')
+    }
+    findingFromHistory.current = true
   }, [findOtherIssueInstances])
+
+  const closeFinding = useCallback(() => {
+    if (findingFromHistory.current) {
+      window.history.back()  // the popstate handler clears the page
+    } else {
+      setSelectedIssue(null)
+    }
+  }, [])
+
+  // Anything else that closes the page (loading another analysis, a reset)
+  // leaves its history entry behind; Back over it is then a no-op.
+  useEffect(() => {
+    if (!selectedIssue) findingFromHistory.current = false
+  }, [selectedIssue])
+
+  useEffect(() => {
+    const onPop = () => {
+      findingFromHistory.current = false
+      setSelectedIssue(null)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const openFingerprint = useCallback((fingerprint) => {
+    for (const node of graphData?.nodes || []) {
+      const found = (node.issues || []).find(i => i.fingerprint === fingerprint)
+      if (found) {
+        handleIssueSelect({ ...found, nodeId: node.id, nodeLabel: node.label }, { replace: true })
+        return
+      }
+    }
+  }, [graphData, handleIssueSelect])
+
+  const findingBackLabel = { graph: 'Graph', table: 'Findings', paths: 'Exploit paths', archived: 'Archived' }[viewMode] || 'Back'
 
   // Open a stored org scan from an ?org-scan=<id> link (only on mount)
   useEffect(() => {
@@ -1100,10 +1147,11 @@ function App() {
               setShowSearchResults(false)
             }}
             onClose={() => setShowSearchResults(false)}
+            onIssueSelect={handleIssueSelect}
           />
         ) : (
           <div className="main-content">
-            {graphData && viewMode === 'graph' && (
+            {graphData && viewMode === 'graph' && !selectedIssue && (
               <button
                 className="floating-search-button"
                 onClick={() => setShowSearchOverlay(true)}
@@ -1183,7 +1231,14 @@ function App() {
                 </div>
               </div>
             )}
-            {graphData ? (
+            {graphData && selectedIssue ? (
+              <FindingPage
+                issue={selectedIssue}
+                onBack={closeFinding}
+                backLabel={findingBackLabel}
+                onSelectFingerprint={openFingerprint}
+              />
+            ) : graphData ? (
               viewMode === 'paths' ? (
                 <ExploitPathsView graphData={visibleGraph} onIssueSelect={handleIssueSelect} />
               ) : viewMode === 'archived' ? (
@@ -1278,10 +1333,11 @@ function App() {
               inputFormRef.current.setRepository(value)
             }
           }}
+          onIssueSelect={graphData && analysisMeta ? handleIssueSelect : undefined}
         />
       )}
 
-      {selectedIssue && (
+      {selectedIssue && !graphData && (
         <IssueDetailsModal
           issue={selectedIssue}
           otherInstances={selectedIssue.otherInstances || []}

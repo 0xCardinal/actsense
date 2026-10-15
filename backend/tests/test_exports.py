@@ -146,3 +146,18 @@ async def test_recheck_reaudits_and_archives_what_was_fixed():
     stored = api.get(f"/api/analyses/{result['id']}").json()
     assert stored["archived"] == result["archived"]
     assert api.post("/api/analyses/missing/recheck", json={}).status_code == 404
+
+
+async def test_finding_detail_endpoint():
+    api = TestClient(main.app)
+    analysis = await _analysis()
+    stored = main.storage.save_analysis("o/r", None, copy.deepcopy(analysis["graph"]), analysis["statistics"])
+    issue = next(i for i in analysis["graph"]["nodes"][1]["issues"] if i["type"] == "insecure_pull_request_target")
+    detail = api.get(f"/api/analyses/{stored}/findings/{issue['fingerprint']}").json()
+    assert detail["issue"]["type"] == "insecure_pull_request_target"
+    assert detail["file"] == ".github/workflows/pr.yml"
+    assert detail["github_url"] == "https://github.com/o/r/blob/main/.github/workflows/pr.yml#L8"
+    assert detail["description"].startswith("pull_request_target") or len(detail["description"]) > 40
+    assert detail["proof_of_concept"]["vector"] == "Fork pull request"
+    assert detail["fix"]["language"] == "yaml" and detail["references"][0]["id"] == "actsense"
+    assert api.get(f"/api/analyses/{stored}/findings/nope").status_code == 404

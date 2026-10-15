@@ -111,6 +111,19 @@ def _section(page: str, heading: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def _plain(text: str) -> str:
+    text = re.sub(r"\[\^[^\]]+\]", "", text)                 # footnotes
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)    # links
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def description(issue_type: str) -> Optional[str]:
+    """The first paragraph of the "Description" section of the finding's docs page, as plain text."""
+    section = _section(_docs_page(issue_type), "Description")
+    paragraph = section.split("\n\n", 1)[0] if section else ""
+    return _plain(paragraph) or None
+
+
 def fix_snippet(issue_type: str) -> Optional[Tuple[str, str]]:
     """``(language, text)`` of the "Secure Version" of the finding's docs page: its diff, else its first YAML example."""
     section = _section(_docs_page(issue_type), "Secure Version")

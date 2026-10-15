@@ -46,8 +46,18 @@ function buildActionDirectoryUrl({ owner, repo, ref, subdir }) {
   return base
 }
 
-function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, onScanRepository, onViewAnalysis, repositoryAuditStatus, onStartAnalysis, setRepositoryInput, focusFingerprint }) {
-  const [selectedIssue, setSelectedIssue] = useState(null)
+function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, onScanRepository, onViewAnalysis, repositoryAuditStatus, onStartAnalysis, setRepositoryInput, focusFingerprint, onIssueSelect }) {
+  const [selectedIssueState, setSelectedIssueState] = useState(null)
+  // Findings open on their own page when the app offers one (not for share links,
+  // which have no analysis behind them); otherwise in the modal.
+  const setSelectedIssue = (issue) => {
+    if (issue && onIssueSelect && !shareMode && issue.fingerprint) {
+      onIssueSelect({ ...issue, nodeId: node.id, nodeLabel: node.data?.nodeLabel || node.id })
+      return
+    }
+    setSelectedIssueState(issue)
+  }
+  const selectedIssue = selectedIssueState
   const focusedIssueRef = useRef(null)
 
   // Opened from an org-wide finding: bring that finding into view.
@@ -935,7 +945,7 @@ function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, o
         <IssueDetailsModal
           issue={selectedIssue}
           otherInstances={selectedIssue.otherInstances || []}
-          onClose={() => setSelectedIssue(null)}
+          onClose={() => setSelectedIssueState(null)}
         />
       )}
 

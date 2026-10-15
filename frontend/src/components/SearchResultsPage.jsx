@@ -3,7 +3,7 @@ import './SearchResultsPage.css'
 import IssueDetailsModal from './IssueDetailsModal'
 import { getNodeTypeIcon } from '../utils/nodeIcons'
 
-function SearchResultsPage({ searchQuery, searchResults, graphData, onNodeSelect, onClose }) {
+function SearchResultsPage({ searchQuery, searchResults, graphData, onNodeSelect, onClose, onIssueSelect }) {
   const [selectedIssue, setSelectedIssue] = useState(null)
 
   const getSeverityColor = (severity) => {
@@ -37,6 +37,11 @@ function SearchResultsPage({ searchQuery, searchResults, graphData, onNodeSelect
   }
 
   const handleIssueClick = (result) => {
+    // Open the finding's own page when the app offers one; the modal is the fallback.
+    if (onIssueSelect && result.issue?.fingerprint) {
+      onIssueSelect({ ...result.issue, nodeId: result.node?.id ?? result.issue.nodeId })
+      return
+    }
     setSelectedIssue(result.issue)
   }
 

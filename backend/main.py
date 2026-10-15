@@ -28,6 +28,7 @@ from verdicts import VERDICTS, VerdictStore, apply_verdicts
 import datetime
 import exporters
 import reports
+import remediation
 import pin_client
 import validation
 from findings import iter_findings
@@ -1717,6 +1718,38 @@ async def analysis_report(analysis_id: str, fingerprint: Optional[str] = None, i
     except KeyError:
         raise HTTPException(status_code=404, detail="Finding not found in this analysis")
     return PlainTextResponse(text, media_type="text/markdown")
+
+
+@app.get("/api/analyses/{analysis_id}/findings/{fingerprint}")
+async def finding_detail(analysis_id: str, fingerprint: str):
+    """One finding with what its page shows: location, docs description, proof of concept, fix and references."""
+    analysis = _load_analysis(analysis_id)
+    findings = list(iter_findings(analysis))
+    match = next((f for f in findings if f["issue"].get("fingerprint") == fingerprint), None)
+    if not match:
+        raise HTTPException(status_code=404, detail="Finding not found in this analysis")
+    issue = match["issue"]
+    snippet = remediation.fix_snippet(str(issue.get("type", "")))
+    return {
+        "analysis_id": analysis_id,
+        "target": _analysis_target(analysis),
+        "issue": issue,
+        "node": {k: match["node"].get(k) for k in ("id", "label", "type")},
+        "file": match.get("file"),
+        "github_url": reports._github_url(match, analysis),
+        "description": remediation.description(str(issue.get("type", ""))),
+        "proof_of_concept": remediation.proof_of_concept(issue),
+        "fix": {"language": snippet[0], "text": snippet[1]} if snippet else None,
+        "references": remediation.references(str(issue.get("type", ""))),
+        "rotation_url": remediation.rotation_url(issue),
+        "related": [
+            {"fingerprint": f["issue"].get("fingerprint"), "node": f["node"].get("label") or f["node"].get("id"),
+             "job": f["issue"].get("job"), "line_number": f["issue"].get("line_number"),
+             "severity": f["issue"].get("severity"), "cvss": (f["issue"].get("cvss") or {}).get("score")}
+            for f in findings
+            if f["issue"].get("type") == issue.get("type") and f["issue"].get("fingerprint") != fingerprint
+        ],
+    }
 
 
 @app.post("/api/analyses/{analysis_id}/verdicts")
