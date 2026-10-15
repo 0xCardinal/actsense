@@ -430,4 +430,5 @@ function FindingPage({ issue: opened, onBack, backLabel, onSelectFingerprint }) 
   )
 }
 
+export { CodeBlock }
 export default FindingPage

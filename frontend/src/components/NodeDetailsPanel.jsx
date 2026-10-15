@@ -137,7 +137,8 @@ function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, o
         id: node.id,
         label: nodeLabel,
         type: nodeType,
-        metadata: metadata,
+        // The workflow source stays out of the link: it would make the URL huge.
+        metadata: (({ content, ...rest }) => rest)(metadata || {}),
         issues: issues.map(issue => ({
           type: issue.type,
           severity: issue.severity,

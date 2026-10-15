@@ -29,6 +29,7 @@ import datetime
 import exporters
 import reports
 import remediation
+from involved_lines import involved_lines
 import pin_client
 import validation
 from findings import iter_findings
@@ -497,7 +498,8 @@ async def _audit_single_workflow(
         is_public_repo=is_public_repo, log_fn=log_fn,
     )
     workflow_node_id = f"{repo_node_id}:{workflow_file['name']}"
-    graph.add_node(workflow_node_id, workflow_file["name"], "workflow", {"path": workflow_file["path"]})
+    # The source is kept so a finding's attack walkthrough can quote its lines.
+    graph.add_node(workflow_node_id, workflow_file["name"], "workflow", {"path": workflow_file["path"], "content": content})
     graph.add_edge(repo_node_id, workflow_node_id, "contains")
     graph.add_issues_to_node(workflow_node_id, workflow_issues)
     _add_package_dependency_nodes(graph, workflow_node_id, workflow_issues)
@@ -1742,6 +1744,9 @@ async def finding_detail(analysis_id: str, fingerprint: str):
         "fix": {"language": snippet[0], "text": snippet[1]} if snippet else None,
         "references": remediation.references(str(issue.get("type", ""))),
         "rotation_url": remediation.rotation_url(issue),
+        # The workflow file and the lines this finding involves, for the side-by-side fix view.
+        "source": (match["node"].get("metadata") or {}).get("content"),
+        "involved": involved_lines(issue, (match["node"].get("metadata") or {}).get("content")),
         "related": [
             {"fingerprint": f["issue"].get("fingerprint"), "node": f["node"].get("label") or f["node"].get("id"),
              "job": f["issue"].get("job"), "line_number": f["issue"].get("line_number"),
