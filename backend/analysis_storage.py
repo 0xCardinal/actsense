@@ -34,19 +34,26 @@ class AnalysisStorage:
         action: Optional[str],
         graph_data: Dict[str, Any],
         statistics: Dict[str, Any],
-        method: str = "api"
+        method: str = "api",
+        extra: Optional[Dict[str, Any]] = None,
+        analysis_id: Optional[str] = None,
+        timestamp: Optional[str] = None,
     ) -> str:
-        """Save an analysis and return its ID."""
-        analysis_id = str(uuid.uuid4())
+        """Save an analysis and return its ID.
+
+        ``extra`` adds top-level fields (``drift``, ``archived``, ``org_scan``).
+        """
+        analysis_id = analysis_id or str(uuid.uuid4())
 
         analysis = {
             "id": analysis_id,
-            "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+            "timestamp": timestamp or datetime.datetime.now(datetime.UTC).isoformat(),
             "repository": repository,
             "action": action,
             "method": method,
             "graph": graph_data,
-            "statistics": statistics
+            "statistics": statistics,
+            **(extra or {}),
         }
 
         file_path = self.storage_dir / f"{analysis_id}.json"
@@ -76,9 +83,10 @@ class AnalysisStorage:
     def list_analyses(
         self,
         limit: int = 50,
-        repository: Optional[str] = None
+        repository: Optional[str] = None,
+        action: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """List all analyses, optionally filtered by repository."""
+        """List all analyses, newest first, optionally filtered by repository or action."""
         analyses = []
 
         for file_path in sorted(
@@ -93,6 +101,8 @@ class AnalysisStorage:
                 # Filter by repository if specified
                 if repository and analysis.get("repository") != repository:
                     continue
+                if action and analysis.get("action") != action:
+                    continue
 
                 # Return only metadata, not full graph data
                 analyses.append({
@@ -101,7 +111,8 @@ class AnalysisStorage:
                     "repository": analysis.get("repository"),
                     "action": analysis.get("action"),
                     "method": analysis.get("method", "api"),
-                    "statistics": analysis.get("statistics", {})
+                    "statistics": analysis.get("statistics", {}),
+                    "drift": (analysis.get("drift") or {}).get("counts"),
                 })
 
                 if len(analyses) >= limit:
@@ -112,6 +123,16 @@ class AnalysisStorage:
 
         return analyses
 
+    def latest_for(self, repository: Optional[str] = None, action: Optional[str] = None,
+                   exclude: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """The most recent stored analysis of a repository or action, other than ``exclude``."""
+        if not repository and not action:
+            return None
+        for meta in self.list_analyses(limit=1000, repository=repository, action=action):
+            if meta["id"] != exclude:
+                return self.get_analysis(meta["id"])
+        return None
+
     def delete_analysis(self, analysis_id: str) -> bool:
         """Delete an analysis by ID."""
         file_path = self.storage_dir / f"{analysis_id}.json"
@@ -120,4 +141,3 @@ class AnalysisStorage:
                 file_path.unlink()
                 return True
         return False
-

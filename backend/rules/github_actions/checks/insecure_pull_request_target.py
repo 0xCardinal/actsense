@@ -5,8 +5,9 @@ They are only exploitable when the workflow then checks out and runs the
 untrusted PR code: a bare ``actions/checkout`` under pull_request_target
 checks out the *base* commit, which is safe.
 """
+from rules.github_actions.helpers.triggers import checkout_targets_untrusted_code
 from rules.github_actions.helpers.workflow import iter_steps, on_events
-from rules.common.lines import find_line_number
+from rules.common.lines import find_line_in_job, find_line_number
 from rules.registry import Rule
 
 RULE = Rule(
@@ -15,28 +16,6 @@ RULE = Rule(
     severities=("critical",),
     category="Workflow Security",
 )
-
-# Expressions that make actions/checkout fetch the pull request's own code.
-PR_HEAD_REF_MARKERS = (
-    "pull_request.head",          # .sha / .ref / .repo.full_name
-    "github.head_ref",
-    "refs/pull/",                 # refs/pull/<n>/merge|head
-    "pull_request.number",
-    "github.event.number",
-    "merge_commit_sha",
-    "workflow_run.head_sha",
-    "workflow_run.head_branch",
-    "workflow_run.head_repository",
-)
-
-
-def checkout_targets_untrusted_code(with_params) -> bool:
-    """True when a checkout step's ref/repository points at PR (fork) code."""
-    for key in ("ref", "repository"):
-        value = str(with_params.get(key, "") or "").lower()
-        if any(marker in value for marker in PR_HEAD_REF_MARKERS):
-            return True
-    return False
 
 
 @RULE.check
@@ -73,5 +52,6 @@ def check(workflow):
 
 @RULE.line_finder
 def find_line(issue, content):
-    return (find_line_number(content, "actions/checkout", issue.get("job", ""))
+    return (find_line_in_job(content, issue.get("job"), "actions/checkout")
+            or find_line_number(content, "actions/checkout", issue.get("job", ""))
             or find_line_number(content, issue.get("event", "")))

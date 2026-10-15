@@ -1,0 +1,7 @@
+name: Reusable release
+on:
+  workflow_call:
+jobs:
+  publish:
+    uses: acme/shared-workflows/.github/workflows/publish.yml@v1
+    secrets: inherit

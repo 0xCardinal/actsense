@@ -14,6 +14,9 @@ import SearchOverlay from './components/SearchOverlay'
 import SearchResultsPage from './components/SearchResultsPage'
 import YAMLEditorPanel from './components/YAMLEditorPanel'
 import HomeBackdrop from './components/HomeBackdrop'
+import AnalysisToolbar from './components/AnalysisToolbar'
+import ExploitPathsView from './components/ExploitPathsView'
+import ArchivedFindings from './components/ArchivedFindings'
 import { DismissalContext, withoutDismissed } from './dismissals'
 import './App.css'
 
@@ -42,6 +45,7 @@ function App() {
   const [savedYAMLContent, setSavedYAMLContent] = useState(null)
   const [auditTarget, setAuditTarget] = useState('')
   const [elapsed, setElapsed] = useState(0)
+  const [rechecking, setRechecking] = useState(false)
   const inputFormRef = useRef(null)
   // Form values survive the home <-> workspace switch (the form remounts).
   const formValuesRef = useRef({ input: '', token: '', useClone: false })
@@ -67,7 +71,12 @@ function App() {
     setGraphData(analysis?.graph || null)
     setStatistics(analysis?.statistics || null)
     setAnalysisMeta(analysis?.id
-      ? { id: analysis.id, target: analysis.repository || analysis.action || null }
+      ? {
+          id: analysis.id,
+          target: analysis.repository || analysis.action || null,
+          drift: analysis.drift || null,
+          archived: analysis.archived || [],
+        }
       : null)
   }, [])
 
@@ -375,7 +384,63 @@ function App() {
     showAnalysis(await response.json())
   }, [analysisMeta, showAnalysis])
 
+  // POST to the analysis and show the analysis the server answers with.
+  const postToAnalysis = useCallback(async (path, body) => {
+    const response = await fetch(`/api/analyses/${analysisMeta.id}/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let payload = null
+    try {
+      payload = await response.json()
+    } catch {
+      // handled below
+    }
+    if (!response.ok) throw new Error(payload?.detail || `Request failed (${response.status})`)
+    return payload
+  }, [analysisMeta])
+
+  const findIssue = useCallback((fingerprint) => {
+    for (const node of graphData?.nodes || []) {
+      const found = (node.issues || []).find(issue => issue.fingerprint === fingerprint)
+      if (found) return found
+    }
+    return null
+  }, [graphData])
+
+  const handleRecheck = useCallback(async () => {
+    setRechecking(true)
+    setError(null)
+    try {
+      const result = await postToAnalysis('recheck', { github_token: formValuesRef.current.token || undefined })
+      showAnalysis(result)
+      setSelectedNode(null)
+      setSelectedIssue(null)
+      if (window.refreshAnalysisHistory) window.refreshAnalysisHistory()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setRechecking(false)
+    }
+  }, [postToAnalysis, showAnalysis])
+
   const dismissalActions = useMemo(() => ({
+    analysisId: shareMode ? null : analysisMeta?.id || null,
+    canReview: Boolean(analysisMeta?.target) && !shareMode,
+    findIssue,
+    setVerdict: async (fingerprints, verdict, note) => {
+      showAnalysis(await postToAnalysis('verdicts', { fingerprints, verdict, note }))
+    },
+    validate: async (fingerprints) => {
+      const result = await postToAnalysis('validate', {
+        fingerprints,
+        github_token: formValuesRef.current.token || undefined,
+      })
+      const failed = Object.values(result.results || {}).find(r => r.error)
+      showAnalysis(result.analysis)
+      if (failed) throw new Error(failed.error)
+    },
     canDismiss: Boolean(analysisMeta?.target) && !shareMode,
     dismiss: (issue, reason) => updateDismissal({
       method: 'POST',
@@ -386,7 +451,7 @@ function App() {
       method: 'DELETE',
       path: `/${encodeURIComponent(issue.fingerprint)}`,
     }),
-  }), [analysisMeta, shareMode, updateDismissal])
+  }), [analysisMeta, shareMode, updateDismissal, findIssue, postToAnalysis, showAnalysis])
 
   const handleAudit = async (data) => {
     if (auditAbortRef.current) {
@@ -654,6 +719,13 @@ function App() {
                   currentViewMode={viewMode}
                   currentFilter={graphFilter}
                 />
+                <AnalysisToolbar
+                  meta={analysisMeta}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  onRecheck={handleRecheck}
+                  rechecking={rechecking}
+                />
               </section>
             )}
           </div>
@@ -757,7 +829,11 @@ function App() {
               </div>
             )}
             {graphData ? (
-              viewMode === 'graph' ? (
+              viewMode === 'paths' ? (
+                <ExploitPathsView graphData={visibleGraph} onIssueSelect={handleIssueSelect} />
+              ) : viewMode === 'archived' ? (
+                <ArchivedFindings archived={analysisMeta?.archived} />
+              ) : viewMode === 'graph' ? (
                 <ActionGraph 
                   graphData={visibleGraph} 
                   onNodeSelect={setSelectedNode}

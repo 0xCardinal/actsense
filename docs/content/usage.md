@@ -126,6 +126,8 @@ A `dangerous_event` finding with the event that triggered it.
 
 Each finding explains the risk, gives a mitigation, and shows the **evidence** it was raised on: the event, step, line or value in the workflow. The link at the bottom opens that check's page in the [check reference](/vulnerabilities/).
 
+Above that, each finding shows its **CVSS score**, its **exploit path** (where an attacker gets in, what runs their input, and what that reaches), any **gates** in front of the job that lowered its severity, and buttons to record a **verdict**, ask for an **AI review**, or **copy a report**. [Exploitability & Triage](/exploitability/) explains how these are worked out, along with scan-to-scan drift, **Re-check HEAD**, the archive and the exports.
+
 ### Dismiss a finding
 
 If a finding is a false positive or a risk you accept, click **Dismiss finding** at the bottom of its details and, optionally, note why. A dismissed finding leaves the graph, the counts and search, and stays dismissed when you audit the same repository or action again. It comes back if the finding itself changes, for example when the step it points at is edited.

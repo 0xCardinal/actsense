@@ -67,7 +67,7 @@ async def _audit_corpus():
             out[f"{f.name} public={public}"] = _dump(await SecurityAuditor.audit_workflow(data, text, client, "acme/repo", public))
         out[f"{f.name} bare"] = _dump(await SecurityAuditor.audit_workflow(data, None, None, None, False))
         repo_actions.append({"workflow_name": f.name, "workflow_path": f".github/workflows/{f.name}",
-                             "actions": re.findall(r"uses:\s*([^\s#]+@[^\s#]+)", text)})
+                             "workflow": data, "actions": re.findall(r"uses:\s*([^\s#]+@[^\s#]+)", text)})
     for ref in ("acme/x", "acme/x@main", "acme/x@deadbeefcafe", "acme/x@1.2", "acme/x@release-1",
                 "docker://alpine:3", "docker://alpine@sha256:abc"):
         out[f"bare-action {ref}"] = _dump(SecurityAuditor.audit_action(ref, None, None, None))

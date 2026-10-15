@@ -182,3 +182,82 @@
   border-radius: 999px;
   vertical-align: middle;
 }
+
+.archived-status {
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.75rem;
+  text-transform: capitalize;
+}
+.archived-fixed { border-color: var(--sev-none); color: var(--sev-none); }
+.archived-deleted { color: var(--ink-3); }
+
+.issues-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.issues-search {
+  flex: 1 1 18rem;
+  min-width: 0;
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+.issues-search:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+.bulk-bar button {
+  padding: 0.3125rem 0.625rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.bulk-bar button:hover:not(:disabled) { background: var(--surface-hover); }
+.bulk-bar button:disabled { opacity: 0.6; }
+.bulk-error { color: var(--sev-critical); }
+
+.select-cell { width: 2rem; }
+.cvss-cell { font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+
+.gated-mark {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.6875rem;
+  color: var(--accent);
+}
+
+.finding-chip {
+  display: inline-block;
+  margin-left: 0.375rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  color: var(--ink-3);
+  text-transform: capitalize;
+}
+.finding-chip-new { border-color: var(--sev-high); color: var(--sev-high); }
+.finding-chip-changed { border-color: var(--sev-medium); color: var(--sev-medium); }
+.finding-chip-true_positive { border-color: var(--sev-critical); color: var(--sev-critical); }
+.finding-chip-false_positive { border-color: var(--sev-none); color: var(--sev-none); }

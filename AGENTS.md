@@ -62,6 +62,15 @@ backend/
 ├── graph_builder.py        # Dependency graph construction
 ├── repo_cloner.py          # Git repository cloning
 ├── analysis_storage.py     # JSON-based analysis persistence
+├── exploitability.py       # Gates, exploit path and CVSS added to every finding
+├── cvss.py                 # CVSS 3.1 base score from a vector
+├── drift.py                # Scan-to-scan drift and the archive of resolved findings
+├── verdicts.py             # True/false-positive verdicts and AI validations, per target
+├── findings.py             # A stored analysis's findings as one flat list
+├── exporters.py            # SARIF 2.1.0, CSV, LLM-triage JSON, verdict database
+├── reports.py              # Markdown reports (whole analysis or one finding)
+├── remediation.py          # Fix snippets and references from the docs pages, CWE, PoC canaries
+├── validation.py           # AI review of a finding with the Claude API
 ├── config_loader.py        # Configuration loading (trusted publishers)
 ├── config.yaml             # Configuration file (trusted action publishers)
 └── tests/                  # Comprehensive test suite
@@ -132,7 +141,7 @@ docs/
 - The registry imports every module in `rules/github_actions/checks/` and runs them in id order; there is no list to edit
 - Check functions ask for their inputs by parameter name (see `SCOPES` in the registry) and may be async
 - `RULE.issue(...)` builds the issue dict with the actsense.dev links; `locate` (or `@RULE.line_finder`) finds a workflow issue's line number
-- `rules/github_actions/helpers/` holds the shared parsing: `workflow.py`, `actions.py`, `injection.py`, `permissions.py`, `runners.py`, `secrets.py`; `rules/common/` holds what both platforms use (`lines.py`, `shell.py`, `packages.py`)
+- `rules/github_actions/helpers/` holds the shared parsing: `workflow.py`, `actions.py`, `injection.py` (risky contexts, and taint through `env:` and shell variables), `permissions.py`, `runners.py`, `secrets.py`, `triggers.py` (outsider-triggered events, pull request checkouts), `ai.py` (agent and LLM steps), `gates.py` (trust gates in `if:` / `environment:`); `rules/common/` holds what both platforms use (`lines.py`, `shell.py`, `packages.py`)
 - The platform is taken from the rule's folder (`rules/<platform>/checks/`). Ids are unique per platform, and `docs_url` points at that platform's docs section (`DOCS_SECTIONS`: `/vulnerabilities/` for GitHub Actions, `/gitlab/` for GitLab)
 
 #### `rules/gitlab_ci/checks/`
@@ -297,6 +306,20 @@ docs/
 - `token_permission_escalation` (high) - Token permission escalation
 - `cross_repository_access` (high) - Unauthorized cross-repository access
 - `environment_bypass_risk` (high) - Environment protection bypass
+
+#### Newer workflow and secrets checks
+- `env_indirection_injection` (high/critical) - Untrusted `env:` value re-parsed by `eval`, `bash -c`, `Invoke-Expression`
+- `workflow_command_injection` (medium/high) - Untrusted text printed where the runner reads `::set-output`, `::add-mask::`, `::stop-commands::`
+- `step_summary_injection` (low) - Untrusted text written to `$GITHUB_STEP_SUMMARY`
+- `untrusted_docker_build` (critical/high) - `docker build` and similar run on pull request code in a privileged workflow
+- `untrusted_submodule_checkout` (high/critical) - Submodules of pull request code fetched in a privileged workflow (SSRF, token exposure)
+- `transitive_secrets_inherit` (medium/high) - `secrets: inherit` passed down a chain of reusable workflows (repository check)
+
+#### AI & Agentic Workflows
+- `ai_agent_prompt_injection` (medium/high/critical) - Agent reads or is prompted with outsider-written text
+- `ai_agent_excessive_privileges` (medium/high) - Agent with an unrestricted shell, approvals off, or a write token
+- `llm_output_injection` (high/critical) - Model output interpolated into `run:`
+- `mcp_config_poisoning` (high/critical) - Agent run over a pull request checkout, loading its `.mcp.json`, hooks and instruction files
 
 ## How to Add a New Security Check
 
@@ -666,9 +689,30 @@ Restore a dismissed finding. Returns the analysis with dismissals applied.
 ### GET `/api/dismissals?target=owner/repo`
 List dismissals for a repository or action.
 
+### POST `/api/analyses/{id}/verdicts`
+Set (`"true_positive"` / `"false_positive"`) or clear (`null`) the verdict of several findings: `{"fingerprints": [...], "verdict": ..., "note": "..."}`. Returns the analysis. `GET /api/verdicts?target=` lists them.
+
+### POST `/api/analyses/{id}/validate`
+AI review of up to 20 findings with the Claude API (`ANTHROPIC_API_KEY`, model `ACTSENSE_VALIDATION_MODEL`, default `claude-opus-5-5`). Returns `{results, analysis}`; results are stored as `ai_validation` beside the verdict.
+
+### GET `/api/analyses/{id}/export?format=sarif|csv|llm|verdicts|json` and `GET /api/analyses/{id}/report[?fingerprint=]`
+Downloads. The report and SARIF take each finding's fix and references from its docs page (`remediation.py`; the Docker image copies `docs/content/vulnerabilities` for this).
+
+### GET `/api/analyses/{id}/drift[?against=<id>]` and POST `/api/analyses/{id}/recheck`
+Drift against the previous scan of the target (stored with each analysis), or a re-audit at HEAD compared with this analysis.
+
 ## Dismissed Findings
 
 `backend/dismissals.py` gives every issue a `fingerprint`: a hash of its node id, type, identifying fields and message, leaving out what shifts between runs (`line_number`, `latest_version`, `days_old`, `commit_date`, digits in the message). Dismissals are stored per audit target in `data/dismissals.json` and applied when an audit is built and whenever a stored analysis is read, so one dismissal covers every run of that target. A dismissed issue carries `"dismissed": {"reason", "dismissed_at"}` and is left out of `issue_count`, node `severity` and the statistics (`dismissed_issues` counts them). If you add a volatile field to an issue, add it to `_VOLATILE_FIELDS` or dismissals of that finding won't survive a re-run.
+
+## Exploitability, Drift and Verdicts
+
+`SecurityAuditor` passes every issue through `exploitability.enrich()` after the rules run; `main._finalize_graph()` does the same for issues raised outside the rules. It adds `gates` (a strong gate lowers severity two levels, a weak one one level, keeping `original_severity`; gates only apply to the attack classes in `GATED_CLASSES`), `exploit_path` (`source`, `sink`, `outcomes` from the job's triggers, permissions, secrets and steps) and `cvss` (`vector`, `score`, `rating`). A new issue type should be added to `_CLASSES` in `exploitability.py`, or it scores as hygiene; `test_exploitability.py` checks the names are real issue types.
+
+Every repository or action audit is compared with the previous one of the same target (`drift.compare`): issues get `drift: new|persistent|severity_changed`, and resolved findings (`fixed` or `deleted`) join the analysis's `archived` list. Verdicts and AI validations live in `data/verdicts.json` per target, like dismissals.
+
+The `skills/actsense-validator` skill (Claude Code, plus a Copilot prompt) does the AI review by hand from the LLM-triage export.
+
 
 ## Configuration
 

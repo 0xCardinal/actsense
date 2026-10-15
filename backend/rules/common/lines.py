@@ -1,5 +1,6 @@
 """Map an issue back to a line in the file it was found in."""
-from typing import Optional
+import re
+from typing import Optional, Tuple
 
 
 def find_line_number(content: str, search_text: str, context: Optional[str] = None) -> Optional[int]:
@@ -42,3 +43,44 @@ def find_line_in_block(content: str, block: str, search_text: str) -> Optional[i
         if search_text.lower() in line.lower():
             return i + 1
     return start + 1
+
+
+def job_line_range(content: str, job: Optional[str]) -> Optional[Tuple[int, int]]:
+    """0-based (first, end) line indexes of the body of ``jobs.<job>``, or None when it is not there."""
+    if not content or not job:
+        return None
+    lines = content.split("\n")
+    jobs_at = next((i for i, line in enumerate(lines) if re.match(r'^jobs\s*:\s*(#.*)?$', line)), None)
+    if jobs_at is None:
+        return None
+    header = re.compile(r'^(\s+)["\']?' + re.escape(job) + r'["\']?\s*:\s*(#.*)?$')
+    for start in range(jobs_at + 1, len(lines)):
+        match = header.match(lines[start])
+        if match:
+            indent = len(match.group(1))
+            for end in range(start + 1, len(lines)):
+                stripped = lines[end].strip()
+                if stripped and not stripped.startswith("#") and len(lines[end]) - len(lines[end].lstrip()) <= indent:
+                    return start + 1, end
+            return start + 1, len(lines)
+    return None
+
+
+def find_line_in_job(content: str, job: Optional[str], *search_texts: str) -> Optional[int]:
+    """The first line inside ``jobs.<job>`` that contains one of ``search_texts``, tried in order.
+
+    Unlike ``find_line_number``'s five-line window, this searches the job's
+    whole block, so a step far below the job's name is still found. Returns
+    None when the job or the text is not there.
+    """
+    bounds = job_line_range(content, job)
+    if not bounds:
+        return None
+    lines = content.split("\n")
+    for text in search_texts:
+        if not text:
+            continue
+        for i in range(*bounds):
+            if text.lower() in lines[i].lower():
+                return i + 1
+    return None

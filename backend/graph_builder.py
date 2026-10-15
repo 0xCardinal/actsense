@@ -179,4 +179,11 @@ class GraphBuilder:
                 1 for issues in self.issues.values() if any(not i.get("dismissed") for i in issues)
             ),
             "max_depth": max(depths.values(), default=0),
+            "max_cvss": max(((i.get("cvss") or {}).get("score", 0) for i in unique_issues), default=0),
+            "gated_issues": sum(1 for i in unique_issues if i.get("original_severity")),
+            "verdict_counts": {
+                "true_positive": sum(1 for i in unique_issues if (i.get("verdict") or {}).get("verdict") == "true_positive"),
+                "false_positive": sum(1 for i in unique_issues if (i.get("verdict") or {}).get("verdict") == "false_positive"),
+                "unreviewed": sum(1 for i in unique_issues if not i.get("verdict")),
+            },
         }

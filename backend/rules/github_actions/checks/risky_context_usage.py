@@ -81,7 +81,8 @@ def check(workflow):
     # A run step that writes the value to a runner environment file is reported
     # by the more specific env-file injection rules, so the same line is not
     # reported twice. Only the run_command variant is dropped.
-    env_file_steps = {(job_name, step.get("name", "unnamed")) for job_name, step, _ in env_file_writes(workflow)}
+    env_file_steps = {(job_name, step.get("name", "unnamed"))
+                      for job_name, step, sink in env_file_writes(workflow) if sink != "GITHUB_STEP_SUMMARY"}
     return [
         issue for issue in find_risky_context_usage(workflow)
         if not (issue["evidence"]["usage_location"] == "run_command" and (issue["job"], issue["step"]) in env_file_steps)

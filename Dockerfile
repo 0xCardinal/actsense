@@ -71,6 +71,9 @@ RUN uv sync --no-dev && rm -rf .venv
 # Copy backend source (pyproject.toml and uv.lock already exist, so this is safe)
 COPY backend/ /app/backend/
 
+# Check docs pages: reports and SARIF exports take each finding's fix and references from them
+COPY docs/content/vulnerabilities /app/docs/content/vulnerabilities
+
 # Copy built frontend assets into expected location
 COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
 

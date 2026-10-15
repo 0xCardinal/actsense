@@ -6,13 +6,13 @@ steps.
 """
 from rules.github_actions.helpers.actions import check_composite_steps
 from rules.github_actions.helpers.injection import env_file_writes
+from rules.common.lines import find_line_in_job, find_line_number
 from rules.registry import Rule
 
 RULE = Rule(
     id="github_env_injection",
     severity="critical",
     category="Workflow Security",
-    locate=["GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "run:"],
 )
 
 
@@ -35,3 +35,9 @@ def check(workflow):
 @RULE.action_check
 def check_composite(action_yml, action_ref):
     return check_composite_steps(check, action_yml, action_ref)
+
+
+@RULE.line_finder
+def find_line(issue, content):
+    return (find_line_in_job(content, issue.get("job"), "GITHUB_ENV", "GITHUB_PATH")
+            or find_line_number(content, "GITHUB_ENV", issue.get("job")))

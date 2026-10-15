@@ -1,9 +1,14 @@
 import React, { useMemo, useState } from 'react'
-import { isDismissed } from '../dismissals'
+import { isDismissed, parseFindingQuery, useDismissals, verdictOf } from '../dismissals'
 import './IssuesTable.css'
 
 function IssuesTable({ graphData, filter, onNodeSelect, onIssueSelect }) {
   const [showDismissed, setShowDismissed] = useState(false)
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState(() => new Set())
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkError, setBulkError] = useState(null)
+  const { canReview, setVerdict } = useDismissals()
 
   const getSeverityColor = (severity) => {
     switch (severity) {
@@ -57,7 +62,9 @@ function IssuesTable({ graphData, filter, onNodeSelect, onIssueSelect }) {
       return true
     })
     const rank = { critical: 0, high: 1, medium: 2, low: 3 }
-    unique.sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9) || String(a.type).localeCompare(String(b.type)))
+    unique.sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9)
+      || (b.cvss?.score || 0) - (a.cvss?.score || 0)
+      || String(a.type).localeCompare(String(b.type)))
     issues.length = 0
     issues.push(...unique)
 
@@ -69,8 +76,36 @@ function IssuesTable({ graphData, filter, onNodeSelect, onIssueSelect }) {
   }, [graphData, filter])
 
   const dismissedCount = allIssues.filter(isDismissed).length
-  const shownIssues = showDismissed ? allIssues : allIssues.filter(issue => !isDismissed(issue))
+  // Verdict words ("false positive", "verdict:tp", "unreviewed", "drift:new",
+  // "gated") filter by review state; the rest matches type, node and message.
+  const [matchesTokens, text] = parseFindingQuery(query)
+  const needle = text.toLowerCase()
+  const shownIssues = (showDismissed ? allIssues : allIssues.filter(issue => !isDismissed(issue)))
+    .filter(issue => matchesTokens(issue))
+    .filter(issue => !needle || [issue.type, issue.nodeLabel, issue.nodeId, issue.message, issue.job, issue.verdict?.note]
+      .some(value => String(value || '').toLowerCase().includes(needle)))
   const activeCount = allIssues.length - dismissedCount
+  const selectable = shownIssues.filter(issue => issue.fingerprint)
+  const selectedShown = selectable.filter(issue => selected.has(issue.fingerprint))
+
+  const toggle = (fingerprint) => setSelected(prev => {
+    const next = new Set(prev)
+    next.has(fingerprint) ? next.delete(fingerprint) : next.add(fingerprint)
+    return next
+  })
+
+  const applyVerdict = async (verdict) => {
+    setBulkBusy(true)
+    setBulkError(null)
+    try {
+      await setVerdict([...new Set(selectedShown.map(issue => issue.fingerprint))], verdict, '')
+      setSelected(new Set())
+    } catch (err) {
+      setBulkError(err.message)
+    } finally {
+      setBulkBusy(false)
+    }
+  }
 
   const handleRowClick = (issue) => {
     if (onIssueSelect) {
@@ -112,6 +147,26 @@ function IssuesTable({ graphData, filter, onNodeSelect, onIssueSelect }) {
           <div className="issues-count">{activeCount} issue{activeCount !== 1 ? 's' : ''}</div>
         </div>
       </div>
+
+      <div className="issues-tools">
+        <input
+          type="search"
+          className="issues-search"
+          placeholder='Filter: text, "false positive", verdict:tp, unreviewed, drift:new, gated'
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label="Filter findings"
+        />
+        {canReview && selectedShown.length > 0 && (
+          <div className="bulk-bar" role="group" aria-label="Bulk verdict">
+            <span>{selectedShown.length} selected</span>
+            <button type="button" disabled={bulkBusy} onClick={() => applyVerdict('true_positive')}>True positive</button>
+            <button type="button" disabled={bulkBusy} onClick={() => applyVerdict('false_positive')}>False positive</button>
+            <button type="button" disabled={bulkBusy} onClick={() => applyVerdict(null)}>Clear verdict</button>
+            {bulkError && <span className="bulk-error" role="alert">{bulkError}</span>}
+          </div>
+        )}
+      </div>
       
       {shownIssues.length === 0 ? (
         <div className="issues-empty">
@@ -126,7 +181,19 @@ function IssuesTable({ graphData, filter, onNodeSelect, onIssueSelect }) {
           <table className="issues-table">
             <thead>
               <tr>
+                {canReview && (
+                  <th className="select-cell">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all shown findings"
+                      checked={selectable.length > 0 && selectedShown.length === selectable.length}
+                      onChange={(event) => setSelected(event.target.checked
+                        ? new Set(selectable.map(issue => issue.fingerprint)) : new Set())}
+                    />
+                  </th>
+                )}
                 <th>Severity</th>
+                <th>CVSS</th>
                 <th>Type</th>
                 <th>Node</th>
                 <th>Message</th>
@@ -140,6 +207,18 @@ function IssuesTable({ graphData, filter, onNodeSelect, onIssueSelect }) {
                   onClick={() => handleRowClick(issue)}
                   className={`issues-table-row ${isDismissed(issue) ? 'is-dismissed' : ''}`}
                 >
+                  {canReview && (
+                    <td className="select-cell" onClick={(event) => event.stopPropagation()}>
+                      {issue.fingerprint && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${issue.type}`}
+                          checked={selected.has(issue.fingerprint)}
+                          onChange={() => toggle(issue.fingerprint)}
+                        />
+                      )}
+                    </td>
+                  )}
                   <td>
                     <span 
                       className="severity-badge"
@@ -147,9 +226,25 @@ function IssuesTable({ graphData, filter, onNodeSelect, onIssueSelect }) {
                     >
                       {issue.severity?.toUpperCase() || 'UNKNOWN'}
                     </span>
+                    {issue.original_severity && (
+                      <span className="gated-mark" title={`Rule severity ${issue.original_severity}, lowered by a gate`}>gated</span>
+                    )}
+                  </td>
+                  <td className="cvss-cell" title={issue.cvss?.vector}>
+                    {issue.cvss ? Number(issue.cvss.score).toFixed(1) : '–'}
                   </td>
                   <td>
                     <span className="issue-type-cell">{issue.type || 'Unknown'}</span>
+                    {issue.drift === 'new' && <span className="finding-chip finding-chip-new">New</span>}
+                    {issue.drift === 'severity_changed' && <span className="finding-chip finding-chip-changed">Re-rated</span>}
+                    {verdictOf(issue) && (
+                      <span className={`finding-chip finding-chip-${verdictOf(issue)}`} title={issue.verdict.note || undefined}>
+                        {verdictOf(issue) === 'true_positive' ? 'TP' : 'FP'}
+                      </span>
+                    )}
+                    {issue.ai_validation && (
+                      <span className="finding-chip" title={issue.ai_validation.reasoning}>AI: {issue.ai_validation.verdict.replace('_', ' ')}</span>
+                    )}
                     {isDismissed(issue) && (
                       <span className="dismissed-chip" title={issue.dismissed.reason || undefined}>Dismissed</span>
                     )}
