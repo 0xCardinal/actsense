@@ -238,3 +238,16 @@ class TestAnalysisStorage:
             result = storage.delete_analysis("nonexistent-id")
             assert result is False
 
+
+
+@pytest.mark.parametrize("traversal", ["../outside", "{root}/outside", "", None])
+def test_ids_cannot_name_files_outside_storage(tmp_path, traversal):
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"id": "outside"}))
+    storage = AnalysisStorage(str(tmp_path / "analyses"))
+    record_id = traversal.format(root=tmp_path) if traversal else traversal
+
+    assert storage.get_analysis(record_id) is None
+    assert storage.delete_analysis(record_id) is False
+    assert storage.get_org_scan(record_id) is None
+    assert outside.exists()

@@ -11,6 +11,14 @@ import uuid
 logger = logging.getLogger(__name__)
 
 
+def _record_path(directory: Path, record_id: str) -> Optional[Path]:
+    """The file for a record, or None unless the id is a UUID: ids arrive in requests and must not name other paths."""
+    try:
+        return directory / f"{uuid.UUID(record_id)}.json"
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 class AnalysisStorage:
     """Store and retrieve analysis results.
 
@@ -73,8 +81,8 @@ class AnalysisStorage:
 
     def get_analysis(self, analysis_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve an analysis by ID."""
-        file_path = self.storage_dir / f"{analysis_id}.json"
-        if not file_path.exists():
+        file_path = _record_path(self.storage_dir, analysis_id)
+        if file_path is None or not file_path.exists():
             return None
 
         with open(file_path, 'r') as f:
@@ -139,9 +147,9 @@ class AnalysisStorage:
 
     def delete_analysis(self, analysis_id: str) -> bool:
         """Delete an analysis by ID."""
-        file_path = self.storage_dir / f"{analysis_id}.json"
+        file_path = _record_path(self.storage_dir, analysis_id)
         with self._lock:
-            if file_path.exists():
+            if file_path is not None and file_path.exists():
                 file_path.unlink()
                 return True
         return False
@@ -156,11 +164,7 @@ class AnalysisStorage:
         return path
 
     def _org_scan_path(self, scan_id: str) -> Optional[Path]:
-        try:
-            uuid.UUID(scan_id)
-        except (ValueError, TypeError):
-            return None
-        return self.org_scan_dir / f"{scan_id}.json"
+        return _record_path(self.org_scan_dir, scan_id)
 
     def save_org_scan(self, scan: Dict[str, Any]) -> str:
         """Save an org scan summary and return its ID."""
