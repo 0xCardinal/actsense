@@ -1,0 +1,37 @@
+name: self-hosted-and-permissions
+on:
+  pull_request:
+  push:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: [self-hosted, ubuntu-latest]
+    continue-on-error: true
+    environment:
+      name: prod
+    steps:
+      - name: build step
+        continue-on-error: true
+        run: |
+          echo ${{ secrets.TOKEN }}
+          curl https://x.sh | bash
+          echo $GITHUB_TOKEN | base64
+          gh workflow run deploy.yml
+          curl -sS https://example.com/data
+          sed -i 's/a/b/' file
+          gh pr merge 1 --auto
+      - uses: some/auto-approve-action@v1
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 120
+  test-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+  release:
+    runs-on: [self-hosted, linux]
+    steps:
+      - name: priv
+        run: docker run --privileged img
+      - run: git config --global credential.helper token

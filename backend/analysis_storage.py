@@ -11,6 +11,14 @@ import uuid
 logger = logging.getLogger(__name__)
 
 
+def _record_path(directory: Path, record_id: str) -> Optional[Path]:
+    """The file for a record, or None unless the id is a UUID: ids arrive in requests and must not name other paths."""
+    try:
+        return directory / f"{uuid.UUID(record_id)}.json"
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 class AnalysisStorage:
     """Store and retrieve analysis results.
 
@@ -34,19 +42,26 @@ class AnalysisStorage:
         action: Optional[str],
         graph_data: Dict[str, Any],
         statistics: Dict[str, Any],
-        method: str = "api"
+        method: str = "api",
+        extra: Optional[Dict[str, Any]] = None,
+        analysis_id: Optional[str] = None,
+        timestamp: Optional[str] = None,
     ) -> str:
-        """Save an analysis and return its ID."""
-        analysis_id = str(uuid.uuid4())
+        """Save an analysis and return its ID.
+
+        ``extra`` adds top-level fields (``drift``, ``archived``, ``org_scan``).
+        """
+        analysis_id = analysis_id or str(uuid.uuid4())
 
         analysis = {
             "id": analysis_id,
-            "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+            "timestamp": timestamp or datetime.datetime.now(datetime.UTC).isoformat(),
             "repository": repository,
             "action": action,
             "method": method,
             "graph": graph_data,
-            "statistics": statistics
+            "statistics": statistics,
+            **(extra or {}),
         }
 
         file_path = self.storage_dir / f"{analysis_id}.json"
@@ -66,8 +81,8 @@ class AnalysisStorage:
 
     def get_analysis(self, analysis_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve an analysis by ID."""
-        file_path = self.storage_dir / f"{analysis_id}.json"
-        if not file_path.exists():
+        file_path = _record_path(self.storage_dir, analysis_id)
+        if file_path is None or not file_path.exists():
             return None
 
         with open(file_path, 'r') as f:
@@ -76,9 +91,10 @@ class AnalysisStorage:
     def list_analyses(
         self,
         limit: int = 50,
-        repository: Optional[str] = None
+        repository: Optional[str] = None,
+        action: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """List all analyses, optionally filtered by repository."""
+        """List all analyses, newest first, optionally filtered by repository or action."""
         analyses = []
 
         for file_path in sorted(
@@ -93,6 +109,8 @@ class AnalysisStorage:
                 # Filter by repository if specified
                 if repository and analysis.get("repository") != repository:
                     continue
+                if action and analysis.get("action") != action:
+                    continue
 
                 # Return only metadata, not full graph data
                 analyses.append({
@@ -101,7 +119,8 @@ class AnalysisStorage:
                     "repository": analysis.get("repository"),
                     "action": analysis.get("action"),
                     "method": analysis.get("method", "api"),
-                    "statistics": analysis.get("statistics", {})
+                    "statistics": analysis.get("statistics", {}),
+                    "drift": (analysis.get("drift") or {}).get("counts"),
                 })
 
                 if len(analyses) >= limit:
@@ -112,11 +131,25 @@ class AnalysisStorage:
 
         return analyses
 
+    def latest_for(self, repository: Optional[str] = None, action: Optional[str] = None,
+                   exclude: Optional[str] = None, local: bool = False) -> Optional[Dict[str, Any]]:
+        """The most recent stored analysis of a repository or action, other than ``exclude``.
+
+        Audits of a local working copy and of the published repository are
+        separate histories; ``local`` picks which one.
+        """
+        if not repository and not action:
+            return None
+        for meta in self.list_analyses(limit=1000, repository=repository, action=action):
+            if meta["id"] != exclude and (meta["method"] == "local") == local:
+                return self.get_analysis(meta["id"])
+        return None
+
     def delete_analysis(self, analysis_id: str) -> bool:
         """Delete an analysis by ID."""
-        file_path = self.storage_dir / f"{analysis_id}.json"
+        file_path = _record_path(self.storage_dir, analysis_id)
         with self._lock:
-            if file_path.exists():
+            if file_path is not None and file_path.exists():
                 file_path.unlink()
                 return True
         return False
@@ -131,11 +164,7 @@ class AnalysisStorage:
         return path
 
     def _org_scan_path(self, scan_id: str) -> Optional[Path]:
-        try:
-            uuid.UUID(scan_id)
-        except (ValueError, TypeError):
-            return None
-        return self.org_scan_dir / f"{scan_id}.json"
+        return _record_path(self.org_scan_dir, scan_id)
 
     def save_org_scan(self, scan: Dict[str, Any]) -> str:
         """Save an org scan summary and return its ID."""

@@ -2,7 +2,7 @@
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any, Set, Callable, Tuple, Awaitable, Literal
 import asyncio
@@ -12,6 +12,7 @@ import os
 import re
 import logging
 import uvicorn
+import uuid
 import yaml
 from urllib.parse import urlparse
 from github_client import GitHubClient, RATE_LIMIT_DETAIL
@@ -19,9 +20,22 @@ from workflow_parser import WorkflowParser
 from security_auditor import SecurityAuditor
 from graph_builder import GraphBuilder
 from repo_cloner import RepoCloner, CloneError
+from local_repository import LocalRepository, LocalRepositoryClient
 from analysis_storage import AnalysisStorage
 from dismissals import DismissalStore, apply_dismissals
+from drift import carry_archive, compare as compare_scans
+from exploitability import enrich
+from verdicts import VERDICTS, VerdictStore, apply_verdicts
+import datetime
+import exporters
+import reports
+import remediation
+from involved_lines import involved_lines
+from file_fix import file_fix
+from related_files import related_files
 import pin_client
+import validation
+from findings import iter_findings
 import org_scan
 
 app = FastAPI(
@@ -51,6 +65,7 @@ auditor = SecurityAuditor()
 cloner = RepoCloner()
 storage = AnalysisStorage()
 dismissals = DismissalStore()
+verdicts = VerdictStore()
 logger = logging.getLogger(__name__)
 
 # Serve frontend static files if they exist (for production builds)
@@ -73,6 +88,28 @@ class AuditRequest(BaseModel):
     action: Optional[str] = None
     github_token: Optional[str] = None
     use_clone: bool = False  # New option to use clone instead of API
+    # Files of a repository on the user's machine, audited instead of fetching one.
+    local: Optional[LocalRepository] = None
+
+
+class VerdictRequest(BaseModel):
+    fingerprints: List[str]
+    # "true_positive", "false_positive", or None to clear the verdict.
+    verdict: Optional[str] = None
+    note: str = ""
+
+
+class RecheckRequest(BaseModel):
+    github_token: Optional[str] = None
+    # The folder's current files; required to recheck a local analysis.
+    local: Optional[LocalRepository] = None
+
+
+class ValidateRequest(BaseModel):
+    fingerprints: List[str]
+    github_token: Optional[str] = None
+    # Optional; otherwise the Anthropic SDK reads ANTHROPIC_API_KEY (or a saved `ant auth login` profile).
+    anthropic_api_key: Optional[str] = None
 
 
 class OrgScanRequest(BaseModel):
@@ -468,7 +505,8 @@ async def _audit_single_workflow(
         is_public_repo=is_public_repo, log_fn=log_fn,
     )
     workflow_node_id = f"{repo_node_id}:{workflow_file['name']}"
-    graph.add_node(workflow_node_id, workflow_file["name"], "workflow", {"path": workflow_file["path"]})
+    # The source is kept so a finding's attack walkthrough can quote its lines.
+    graph.add_node(workflow_node_id, workflow_file["name"], "workflow", {"path": workflow_file["path"], "content": content})
     graph.add_edge(repo_node_id, workflow_node_id, "contains")
     graph.add_issues_to_node(workflow_node_id, workflow_issues)
     _add_package_dependency_nodes(graph, workflow_node_id, workflow_issues)
@@ -490,6 +528,7 @@ async def _audit_single_workflow(
     return {
         "workflow_name": workflow_file["name"],
         "workflow_path": workflow_file["path"],
+        "workflow": workflow,
         "actions": actions,
         "uses_lines": org_scan.find_uses_lines(content),
     }
@@ -532,12 +571,12 @@ async def audit_repository(
         # best-effort default branch for URL construction.
         pass
 
-    graph.add_node(
-        repo_node_id,
-        repo_node_id,
-        "repository",
-        {"owner": owner, "repo": repo, "default_branch": default_branch},
-    )
+    metadata = {"owner": owner, "repo": repo, "default_branch": default_branch}
+    is_local = isinstance(client, LocalRepositoryClient)
+    if is_local:
+        # The files may not be on GitHub (or not in this state), so nothing links there.
+        metadata["source"] = "local"
+    graph.add_node(repo_node_id, repo_node_id, "repository", metadata)
 
     clone_path = None
     visited: Set[str] = set()
@@ -551,7 +590,7 @@ async def audit_repository(
             async def load(workflow_file):
                 return cloner.get_file_content(clone_path, workflow_file["path"])
         else:
-            _log("Fetching workflows via API...")
+            _log("Reading local workflows..." if is_local else "Fetching workflows via API...")
             workflows = await client.get_workflows(owner, repo)
 
             async def load(workflow_file):
@@ -581,7 +620,7 @@ async def audit_repository(
 
         _log("Checking version consistency across workflows")
         if len(workflow_actions_data) > 1:
-            inconsistency_issues = auditor.check_inconsistent_action_versions(workflow_actions_data)
+            inconsistency_issues = auditor.audit_repository(workflow_actions_data)
             if inconsistency_issues:
                 graph.add_issues_to_node(repo_node_id, inconsistency_issues)
         return workflow_actions_data
@@ -608,14 +647,81 @@ def _parse_repository_input(repo_str: str) -> Tuple[str, str]:
     return parts[0], parts[1]
 
 
-async def _run_audit(request: AuditRequest, log_fn: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
-    """Run a repository or action audit, persist it, and return the result payload."""
-    client = GitHubClient(token=request.github_token)
+def _finalize_graph(graph: GraphBuilder, target: Optional[str]) -> None:
+    """Score findings the rules runner did not see, then apply the target's dismissals and verdicts.
+
+    Workflow, action and repository findings already carry gates, exploit
+    path and CVSS (SecurityAuditor adds them); this covers the issues main.py
+    raises itself and analyses stored before scoring existed.
+    """
+    for node in graph.nodes.values():
+        for issue in node.get("issues", []):
+            enrich(issue)
+    apply_dismissals(graph.nodes.values(), dismissals.get(target))
+    apply_verdicts(graph.nodes.values(), verdicts.get(target))
+
+
+def _store_audit(graph: GraphBuilder, repository: Optional[str], action: Optional[str], method: str,
+                 previous_id: Optional[str] = None) -> Dict[str, Any]:
+    """Score, dismiss and verdict a finished graph, compare it with the previous scan, and store it.
+
+    The result is compared with ``previous_id``, or else with the target's
+    latest stored analysis: each finding is tagged new / persistent /
+    severity_changed, and findings that disappeared join the ``archived`` list.
+    Single audits, rechecks and each repository of an org scan all go through here.
+    """
+    _finalize_graph(graph, repository or action)
+    graph_data = graph.get_graph_data()
+    statistics = graph.get_statistics()
+
+    previous = storage.get_analysis(previous_id) if previous_id else storage.latest_for(
+        repository, action, local=method == "local")
+    current = {
+        "id": str(uuid.uuid4()),
+        "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+        "repository": repository,
+        "action": action,
+        "graph": graph_data,
+    }
+    drift = compare_scans(previous, current)
+    archived = carry_archive(previous, current, drift)
+    analysis_id = storage.save_analysis(
+        repository=repository,
+        action=action,
+        graph_data=graph_data,
+        statistics=statistics,
+        method=method,
+        extra={"drift": drift, "archived": archived},
+        analysis_id=current["id"],
+        timestamp=current["timestamp"],
+    )
+    return {
+        "id": analysis_id,
+        "timestamp": current["timestamp"],
+        "repository": repository,
+        "action": action,
+        "method": method,
+        "graph": graph_data,
+        "statistics": statistics,
+        "drift": drift,
+        "archived": archived,
+    }
+
+
+async def _run_audit(request: AuditRequest, log_fn: Optional[Callable[[str], None]] = None,
+                     previous_id: Optional[str] = None) -> Dict[str, Any]:
+    """Run a repository or action audit, persist it, and return the result payload (see _store_audit)."""
+    client = (LocalRepositoryClient(request.local, token=request.github_token) if request.local
+              else GitHubClient(token=request.github_token))
+    method = "local" if request.local else "clone" if request.use_clone else "api"
     graph = GraphBuilder()
     try:
         repository = None
         action = None
-        if request.repository:
+        if request.local:
+            repository = f"{client.owner}/{client.repo}"
+            await audit_repository(client, client.owner, client.repo, graph, log_fn=log_fn)
+        elif request.repository:
             owner, repo = _parse_repository_input(request.repository)
             repository = f"{owner}/{repo}"
             await audit_repository(client, owner, repo, graph, request.use_clone, request.github_token, log_fn=log_fn)
@@ -623,28 +729,11 @@ async def _run_audit(request: AuditRequest, log_fn: Optional[Callable[[str], Non
             action = request.action.strip()
             await resolve_action_dependencies(client, action, graph, set(), log_fn=log_fn)
         else:
-            raise HTTPException(status_code=400, detail="Either repository or action must be provided")
+            raise HTTPException(status_code=400, detail="Either repository, action or local must be provided")
 
         if log_fn:
             log_fn("Building final graph...")
-        apply_dismissals(graph.nodes.values(), dismissals.get(repository or action))
-        graph_data = graph.get_graph_data()
-        statistics = graph.get_statistics()
-
-        analysis_id = storage.save_analysis(
-            repository=repository,
-            action=action,
-            graph_data=graph_data,
-            statistics=statistics,
-            method="clone" if request.use_clone else "api"
-        )
-        return {
-            "id": analysis_id,
-            "repository": repository,
-            "action": action,
-            "graph": graph_data,
-            "statistics": statistics,
-        }
+        return _store_audit(graph, repository, action, method, previous_id)
     finally:
         await _close_client(client)
 
@@ -741,7 +830,7 @@ async def list_org_repositories(owner: str, x_github_token: Optional[str] = Head
 
 def _repo_result(repository: str, status: str, **extra: Any) -> Dict[str, Any]:
     return {"repository": repository, "status": status, "analysis_id": None, "error": None,
-            "workflows": 0, "statistics": {}, **extra}
+            "workflows": 0, "statistics": {}, "drift": None, **extra}
 
 
 async def _run_org_scan(
@@ -839,13 +928,8 @@ async def _scan_org_repository(
 
     workflow_data[repository] = workflows or []
     branches[repository] = (graph.nodes.get(repository, {}).get("metadata") or {}).get("default_branch") or "main"
-    apply_dismissals(graph.nodes.values(), dismissals.get(repository))
-    graph_data = graph.get_graph_data()
-    statistics = graph.get_statistics()
-    analysis_id = storage.save_analysis(
-        repository=repository, action=None, graph_data=graph_data,
-        statistics=statistics, method="clone" if request.use_clone else "api",
-    )
+    stored = _store_audit(graph, repository, None, "clone" if request.use_clone else "api")
+    graph_data, statistics = stored["graph"], stored["statistics"]
     workflow_count = sum(1 for n in graph_data.get("nodes", []) if n.get("type") == "workflow")
     # audit_repository records a workflow it could not fetch or parse as a
     # finding rather than raising, so read those back to report the repo honestly.
@@ -862,8 +946,8 @@ async def _scan_org_repository(
     else:
         status = "error" if failures else "no_workflows"
     return _repo_result(
-        repository, status, analysis_id=analysis_id, workflows=workflow_count,
-        statistics=statistics, error=error,
+        repository, status, analysis_id=stored["id"], workflows=workflow_count,
+        statistics=statistics, drift=org_scan.drift_counts(stored["drift"]), error=error,
     )
 
 
@@ -1499,7 +1583,8 @@ async def _audit_inline_workflow(request: AuditYAMLRequest, workflow: Dict[str, 
         workflow_node_id,
         "Inline Workflow",
         "workflow",
-        {"path": "inline", "is_inline": True}
+        # The source is kept so AI validation can read it later; there is no repository to fetch it from.
+        {"path": "inline", "is_inline": True, "content": request.yaml_content}
     )
 
     workflow_issues = await auditor.audit_workflow(
@@ -1518,9 +1603,9 @@ async def _audit_inline_workflow(request: AuditYAMLRequest, workflow: Dict[str, 
 
     _add_workflow_container_image_nodes(graph, workflow, workflow_node_id, workflow_issues)
 
-    # An inline workflow has no target to remember dismissals against; this
-    # only gives its findings fingerprints.
-    apply_dismissals(graph.nodes.values(), {})
+    # An inline workflow has no target to remember dismissals or verdicts
+    # against; this only scores its findings and gives them fingerprints.
+    _finalize_graph(graph, None)
     graph_data = graph.get_graph_data()
     statistics = graph.get_statistics()
 
@@ -1573,7 +1658,7 @@ def _analysis_target(analysis: Dict[str, Any]) -> Optional[str]:
 
 
 def _load_analysis(analysis_id: str) -> Dict[str, Any]:
-    """A stored analysis with the target's current dismissals applied.
+    """A stored analysis with the target's current dismissals and verdicts applied.
 
     Dismissals live apart from analyses, so one made on any run of a target
     shows on every run of it, including ones stored before it was made.
@@ -1582,7 +1667,7 @@ def _load_analysis(analysis_id: str) -> Dict[str, Any]:
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
     graph = GraphBuilder.from_graph_data(analysis.get("graph", {}))
-    apply_dismissals(graph.nodes.values(), dismissals.get(_analysis_target(analysis)))
+    _finalize_graph(graph, _analysis_target(analysis))
     analysis["graph"] = graph.get_graph_data()
     analysis["statistics"] = graph.get_statistics()
     return analysis
@@ -1625,6 +1710,228 @@ async def list_dismissals(target: str):
     return dismissals.list(target)
 
 
+@app.get("/api/analyses/{analysis_id}/export")
+async def export_analysis(analysis_id: str, format: str = "sarif"):
+    """Download an analysis as SARIF 2.1.0, CSV, LLM-triage JSON, a verdict database or raw JSON."""
+    if format not in exporters.FORMATS:
+        raise HTTPException(status_code=400, detail=f"Unknown format; choose from {sorted(exporters.FORMATS)}")
+    analysis = _load_analysis(analysis_id)
+    media_type, extension = exporters.FORMATS[format]
+    target = (_analysis_target(analysis) or "inline").replace("/", "_").replace("@", "_")
+    return Response(
+        content=exporters.export(analysis, format),
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="actsense-{target}.{extension}"'},
+    )
+
+
+@app.get("/api/analyses/{analysis_id}/report")
+async def analysis_report(analysis_id: str, fingerprint: Optional[str] = None, include_dismissed: bool = False):
+    """A Markdown report of the analysis, or a submission-ready report of one finding."""
+    analysis = _load_analysis(analysis_id)
+    try:
+        text = reports.analysis_markdown(analysis, fingerprint=fingerprint, include_dismissed=include_dismissed)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Finding not found in this analysis")
+    return PlainTextResponse(text, media_type="text/markdown")
+
+
+@app.get("/api/analyses/{analysis_id}/findings/{fingerprint}")
+async def finding_detail(analysis_id: str, fingerprint: str):
+    """One finding with what its page shows: location, docs description, proof of concept, fix and references."""
+    analysis = _load_analysis(analysis_id)
+    findings = list(iter_findings(analysis))
+    match = next((f for f in findings if f["issue"].get("fingerprint") == fingerprint), None)
+    if not match:
+        raise HTTPException(status_code=404, detail="Finding not found in this analysis")
+    issue = match["issue"]
+    snippet = remediation.fix_snippet(str(issue.get("type", "")))
+    return {
+        "analysis_id": analysis_id,
+        "target": _analysis_target(analysis),
+        "issue": issue,
+        "node": {k: match["node"].get(k) for k in ("id", "label", "type")},
+        "file": match.get("file"),
+        "github_url": reports._github_url(match, analysis),
+        "description": remediation.description(str(issue.get("type", ""))),
+        "proof_of_concept": remediation.proof_of_concept(issue),
+        "fix": {"language": snippet[0], "text": snippet[1]} if snippet else None,
+        "references": remediation.references(str(issue.get("type", ""))),
+        "rotation_url": remediation.rotation_url(issue),
+        # The workflow file and the lines this finding involves, for the side-by-side fix view.
+        "source": (match["node"].get("metadata") or {}).get("content"),
+        "involved": involved_lines(issue, (match["node"].get("metadata") or {}).get("content")),
+        # The fix written against this file, when actsense knows how; else the docs example in "fix".
+        "file_fix": file_fix(issue, (match["node"].get("metadata") or {}).get("content")),
+        # Other workflow files in the analysis this finding depends on (callers, triggers, users of an action).
+        "chain": related_files(analysis, match["node"], issue),
+        "related": [
+            {"fingerprint": f["issue"].get("fingerprint"), "node": f["node"].get("label") or f["node"].get("id"),
+             "job": f["issue"].get("job"), "line_number": f["issue"].get("line_number"),
+             "severity": f["issue"].get("severity"), "cvss": (f["issue"].get("cvss") or {}).get("score")}
+            for f in findings
+            if f["issue"].get("type") == issue.get("type") and f["issue"].get("fingerprint") != fingerprint
+        ],
+    }
+
+
+@app.post("/api/analyses/{analysis_id}/verdicts")
+async def set_verdicts(analysis_id: str, request: VerdictRequest):
+    """Mark findings true or false positive (or clear their verdict), in bulk; returns the updated analysis."""
+    analysis = _load_analysis(analysis_id)
+    target = _analysis_target(analysis)
+    if not target:
+        raise HTTPException(status_code=400, detail="Only repository and action audits can record verdicts")
+    if request.verdict is not None and request.verdict not in VERDICTS:
+        raise HTTPException(status_code=400, detail=f"verdict must be one of {list(VERDICTS)} or null")
+    present = {i.get("fingerprint") for n in analysis["graph"]["nodes"] for i in n.get("issues", [])}
+    unknown = [fp for fp in request.fingerprints if fp not in present]
+    if unknown or not request.fingerprints:
+        raise HTTPException(status_code=404, detail=f"Findings not in this analysis: {unknown}")
+    if request.verdict is None:
+        verdicts.clear_verdict(target, request.fingerprints)
+    else:
+        verdicts.set_verdict(target, request.fingerprints, request.verdict, request.note)
+    return _load_analysis(analysis_id)
+
+
+@app.get("/api/verdicts")
+async def list_verdicts(target: str):
+    """Recorded verdicts and AI validations for a repository or action."""
+    return verdicts.list(target)
+
+
+@app.get("/api/analyses/{analysis_id}/drift")
+async def analysis_drift(analysis_id: str, against: Optional[str] = None):
+    """What changed between this analysis and ``against`` (default: the one stored with it)."""
+    analysis = _load_analysis(analysis_id)
+    if against is None:
+        return analysis.get("drift") or compare_scans(None, analysis)
+    previous = storage.get_analysis(against)
+    if not previous:
+        raise HTTPException(status_code=404, detail="Analysis to compare against not found")
+    if _analysis_target(previous) != _analysis_target(analysis):
+        raise HTTPException(status_code=400, detail="Both analyses must be of the same repository or action")
+    return compare_scans(previous, analysis)
+
+
+@app.post("/api/analyses/{analysis_id}/recheck")
+async def recheck_analysis(analysis_id: str, request: RecheckRequest):
+    """Re-audit the analysis's target at its current HEAD and compare with this analysis.
+
+    Findings gone from the new scan are archived as ``fixed`` (the file is
+    still there) or ``deleted`` (the file or component is gone). Returns the
+    new analysis.
+    """
+    analysis = storage.get_analysis(analysis_id)
+    if not analysis:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    if not _analysis_target(analysis):
+        raise HTTPException(status_code=400, detail="Inline workflow analyses cannot be rechecked")
+    audit_request = AuditRequest(repository=analysis.get("repository"), action=analysis.get("action"),
+                                 github_token=request.github_token, use_clone=analysis.get("method") == "clone")
+    if analysis.get("method") == "local":
+        if not request.local:
+            raise HTTPException(status_code=400, detail="Choose the local repository folder again to recheck it")
+        picked = LocalRepositoryClient(request.local)
+        if f"{picked.owner}/{picked.repo}" != analysis.get("repository"):
+            raise HTTPException(status_code=400, detail=(
+                f"That folder is {picked.owner}/{picked.repo}, but this analysis is of {analysis.get('repository')}"))
+        audit_request.local = request.local
+    try:
+        return await _run_audit(audit_request, previous_id=analysis_id)
+    except HTTPException:
+        raise
+    except CloneError as e:
+        raise HTTPException(status_code=400, detail=e.detail)
+    except Exception:
+        logger.exception("Unexpected error during recheck")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+async def _workflow_source(finding: Dict[str, Any], client: GitHubClient) -> Optional[str]:
+    """The file a finding sits in, for the validator: inline source, or fetched from the repository."""
+    node = finding["node"]
+    metadata = node.get("metadata") or {}
+    if metadata.get("content"):
+        return metadata["content"]
+    repository, path = finding.get("repository"), finding.get("file")
+    if node.get("type") != "workflow" or not repository or not path:
+        return None
+    owner, repo = repository.split("/", 1)
+    try:
+        return await client.get_file_content(owner, repo, path)
+    except Exception:
+        logger.warning("Could not fetch %s from %s for validation", path, repository)
+        return None
+
+
+_NO_ANTHROPIC_CREDENTIALS = (
+    "AI review needs Anthropic credentials: set ANTHROPIC_API_KEY on the server "
+    "(or pass anthropic_api_key in the request)"
+)
+
+
+@app.post("/api/analyses/{analysis_id}/validate")
+async def validate_findings(analysis_id: str, request: ValidateRequest):
+    """Ask Claude whether each finding is exploitable; stores and returns its verdicts.
+
+    Each result is ``{verdict: confirmed|false_positive|severity_changed, severity,
+    cvss_vector, cvss, reasoning, gates_checked, exploit_steps}`` or ``{error}``.
+    """
+    if not request.fingerprints or len(request.fingerprints) > validation.MAX_FINDINGS_PER_REQUEST:
+        raise HTTPException(status_code=400,
+                            detail=f"Send 1 to {validation.MAX_FINDINGS_PER_REQUEST} fingerprints per request")
+    analysis = _load_analysis(analysis_id)
+    target = _analysis_target(analysis)
+    by_fp = {f["issue"].get("fingerprint"): f for f in iter_findings(analysis)}
+    unknown = [fp for fp in request.fingerprints if fp not in by_fp]
+    if unknown:
+        raise HTTPException(status_code=404, detail=f"Findings not in this analysis: {unknown}")
+
+    github = GitHubClient(token=request.github_token)
+    claude = None
+    results: Dict[str, Any] = {}
+    try:
+        claude = validation.make_client(request.anthropic_api_key)
+
+        async def run(fp: str) -> None:
+            finding = by_fp[fp]
+            location = finding.get("file") or finding["node"].get("id")
+            try:
+                verdict = await validation.validate_finding(finding["issue"], location,
+                                                            await _workflow_source(finding, github), claude)
+            except validation.ValidationError as exc:
+                results[fp] = {"error": str(exc)}
+                return
+            results[fp] = verdict
+            if target:
+                verdicts.set_ai_validation(target, fp, verdict)
+            else:
+                finding["issue"]["ai_validation"] = verdict  # an inline workflow has no target to store it under
+
+        await asyncio.gather(*(run(fp) for fp in dict.fromkeys(request.fingerprints)))
+    except (validation.anthropic.AuthenticationError, validation.anthropic.CredentialsError):
+        raise HTTPException(status_code=400, detail=_NO_ANTHROPIC_CREDENTIALS)
+    except TypeError as exc:
+        # The SDK raises this before sending anything when it finds no credentials at all.
+        if "authentication" not in str(exc).lower():
+            raise
+        raise HTTPException(status_code=400, detail=_NO_ANTHROPIC_CREDENTIALS)
+    except validation.anthropic.RateLimitError:
+        raise HTTPException(status_code=429, detail="Anthropic API rate limit reached; try fewer findings or retry later")
+    except validation.anthropic.APIConnectionError:
+        raise HTTPException(status_code=502, detail="Could not reach the Anthropic API")
+    except validation.anthropic.APIStatusError as exc:
+        logger.warning("Anthropic API error during validation: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Anthropic API error ({exc.status_code})")
+    finally:
+        await _close_client(github)
+        if claude is not None:
+            await claude.close()
+    return {"results": results, "analysis": _load_analysis(analysis_id) if target else analysis}
+
+
 @app.get("/api/org-scans")
 async def list_org_scans(org: Optional[str] = None, limit: int = 50):
     """List saved org scans."""
@@ -1633,9 +1940,9 @@ async def list_org_scans(org: Optional[str] = None, limit: int = 50):
 
 @app.get("/api/org-scans/{scan_id}")
 async def get_org_scan(scan_id: str):
-    """An org scan, with each repository's counts refreshed from its stored analysis.
+    """An org scan, with each repository's counts and drift refreshed from its stored analysis.
 
-    Refreshing picks up findings dismissed after the scan ran.
+    Refreshing picks up findings dismissed, and verdicts recorded, after the scan ran.
     """
     scan = storage.get_org_scan(scan_id)
     if not scan:
@@ -1644,10 +1951,13 @@ async def get_org_scan(scan_id: str):
         if not result.get("analysis_id"):
             continue
         try:
-            result["statistics"] = _load_analysis(result["analysis_id"])["statistics"]
+            analysis = _load_analysis(result["analysis_id"])
         except HTTPException:
             result["analysis_id"] = None
             result["error"] = "The stored analysis for this repository was deleted"
+            continue
+        result["statistics"] = analysis["statistics"]
+        result["drift"] = org_scan.drift_counts(analysis.get("drift"))
     scan["statistics"] = {**scan.get("statistics", {}), **org_scan.summarize(scan.get("repositories", []))}
     return scan
 
@@ -1675,6 +1985,30 @@ async def get_org_scan_findings(scan_id: str):
         findings.extend(repo_findings)
         workflows.extend(org_scan.collect_workflows(result["repository"], graph, repo_findings))
     return {"org": scan.get("org"), "findings": findings, "workflows": workflows}
+
+
+@app.get("/api/org-scans/{scan_id}/export")
+async def export_org_scan(scan_id: str, format: str = "sarif"):
+    """Download every repository's findings of an org scan as one SARIF log (a run per repository) or CSV."""
+    if format not in exporters.ORG_FORMATS:
+        raise HTTPException(status_code=400, detail=f"Unknown format; choose from {sorted(exporters.ORG_FORMATS)}")
+    scan = storage.get_org_scan(scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail="Org scan not found")
+    analyses = []
+    for result in scan.get("repositories", []):
+        if not result.get("analysis_id"):
+            continue
+        try:
+            analyses.append(_load_analysis(result["analysis_id"]))
+        except HTTPException:
+            continue
+    media_type, extension = exporters.ORG_FORMATS[format]
+    return Response(
+        content=exporters.export_org(analyses, format),
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="actsense-org-{scan.get("org") or "scan"}.{extension}"'},
+    )
 
 
 @app.delete("/api/org-scans/{scan_id}")

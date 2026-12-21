@@ -1,5 +1,1 @@
-"""Rules module for GitHub Actions security auditing."""
-from . import security
-
-__all__ = ['security']
-
+"""Security rules. Each platform keeps its checks in rules/<platform>/checks."""

@@ -1,0 +1,19 @@
+name: Comment commands
+on:
+  issue_comment:
+    types: [created]
+jobs:
+  command:
+    runs-on: ubuntu-latest
+    env:
+      BODY: ${{ github.event.comment.body }}
+    steps:
+      - id: parse
+        run: |
+          CMD=$(echo "$BODY" | sed 's#^/run ##')
+          echo "Running $CMD"
+          bash -c "$CMD"
+          echo "cmd=$BODY" >> "$GITHUB_OUTPUT"
+          echo "### $BODY" >> "$GITHUB_STEP_SUMMARY"
+          echo "LAST=$BODY" >> "$GITHUB_ENV"
+      - run: ./notify.sh "${{ steps.parse.outputs.cmd }}"

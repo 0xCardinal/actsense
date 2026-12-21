@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { isDismissed, useDismissals } from '../dismissals'
+import ExploitabilityPanel from './ExploitabilityPanel'
 import './IssueDetailsModal.css'
 
 // Dismiss (with an optional reason) or restore the finding. Dismissals are
@@ -92,7 +93,15 @@ function TriageBar({ issue, onDone }) {
   )
 }
 
-function IssueDetailsModal({ issue, otherInstances, onClose }) {
+// Words that read as acronyms in issue titles ("ai_agent_prompt_injection").
+const ACRONYMS = { ai: 'AI', llm: 'LLM', mcp: 'MCP', github: 'GitHub' }
+
+function IssueDetailsModal({ issue: openedIssue, otherInstances, onClose }) {
+  // Show the finding as it now reads, so a verdict or AI review made here
+  // appears without closing the modal.
+  const { findIssue } = useDismissals()
+  const current = openedIssue?.fingerprint ? findIssue(openedIssue.fingerprint) : null
+  const issue = current ? { ...openedIssue, ...current } : openedIssue
   if (!issue) return null
 
   const getIssueDescription = (issue) => {
@@ -327,7 +336,7 @@ function IssueDetailsModal({ issue, otherInstances, onClose }) {
     if (!type) return 'Security Issue'
     return type
       .split('_')
-      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+      .map(word => ACRONYMS[word] || word.charAt(0).toUpperCase() + word.slice(1))
       .join(' ')
   }
 
@@ -411,6 +420,10 @@ function IssueDetailsModal({ issue, otherInstances, onClose }) {
           {/* Title */}
           <div className="issue-modal-section">
             <h2 className="issue-title">{formatTitle(issue.type)}</h2>
+          </div>
+
+          <div className="issue-modal-section">
+            <ExploitabilityPanel issue={issue} />
           </div>
 
           {/* Short Description */}

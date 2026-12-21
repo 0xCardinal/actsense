@@ -1,138 +1,62 @@
-# Test Suite for GitHub Actions Security Auditor
+# Backend tests
 
-This directory contains comprehensive tests for all vulnerability checks in the security auditor.
+## Layout
 
-## Test Structure
+- `conftest.py` - Shared fixtures: sample workflows with and without specific problems.
+- `github_actions/checks/test_<issue_type>.py` - Tests for one rule each, named after the rule in `rules/github_actions/checks/`.
+- `github_actions/checks/test_registry.py` - Invariants every rule must meet: it has a docs page and a test file, its category matches `docs/content/vulnerabilities/_index.md`, and it does not crash on malformed workflows or `action.yml` files.
+- `github_actions/test_golden.py` - Audits the samples in `github_actions/golden/` and compares every finding (messages, evidence and line numbers included) with `golden/expected.json`. API-backed checks run against a fake GitHub client.
+- `gitlab_ci/checks/test_<issue_type>.py`, `gitlab_ci/checks/test_registry.py`, `gitlab_ci/test_golden.py` - The same for the GitLab CI/CD rules in `rules/gitlab_ci/checks/`; their docs pages live in `docs/content/gitlab/`. `gitlab_ci/test_pipeline_helpers.py` covers how a `.gitlab-ci.yml` is read (`extends`, `default:`, `!reference`, `spec:`).
+- `test_security_auditor.py` - Integration tests for `SecurityAuditor`, which runs the GitHub Actions rules.
+- `test_*.py` - Tests for the other backend modules.
 
-- `conftest.py` - Pytest fixtures and configuration
-- `test_security_rules.py` - Tests for security vulnerability checks
-- `test_best_practices.py` - Tests for best practice checks
-- `test_security_auditor.py` - Integration tests for SecurityAuditor facade
-
-## Running Tests
-
-### Setup
-
-1. Activate the virtual environment:
-```bash
-cd backend
-source venv/bin/activate
-```
-
-2. Install test dependencies (if not already installed):
-```bash
-pip install -r requirements.txt
-```
-
-### Run All Tests
+## Running
 
 ```bash
 cd backend
-source venv/bin/activate
-pytest
+uv run pytest
 ```
 
-### Run Specific Test Files
+Run one rule's tests, or everything matching a keyword:
 
 ```bash
-# Security rules tests
-pytest tests/test_security_rules.py
-
-# Best practices tests
-pytest tests/test_best_practices.py
-
-# Integration tests
-pytest tests/test_security_auditor.py
+uv run pytest tests/github_actions/checks/test_secrets_inherit.py
+uv run pytest -k secrets
 ```
 
-### Run Specific Test Classes
+With coverage:
 
 ```bash
-pytest tests/test_security_rules.py::TestSecretsInWorkflow
+uv run pytest --cov=. --cov-report=html
 ```
 
-### Run Specific Tests
+## Adding a rule
 
-```bash
-pytest tests/test_security_rules.py::TestSecretsInWorkflow::test_potential_hardcoded_secret
-```
-
-### Verbose Output
-
-```bash
-pytest -v
-```
-
-### With Coverage
-
-```bash
-pip install pytest-cov
-pytest --cov=. --cov-report=html
-```
-
-## Test Coverage
-
-The test suite covers all 65+ vulnerability types:
-
-### Security Vulnerabilities
-- Hardcoded secrets
-- Long-term credentials (AWS, Azure, GCP)
-- Self-hosted runner vulnerabilities
-- Dangerous workflow events
-- Unsafe checkout actions
-- Script injection (shell, PowerShell, JavaScript)
-- Malicious patterns (curl pipe bash, base64 decode)
-- Artifact vulnerabilities
-- Token permission escalation
-- Cross-repository access
-- Environment bypass
-- Secrets access to untrusted actions
-- Network traffic filtering
-- File tampering protection
-- Branch protection bypass
-- Code injection via inputs
-- Typosquatting actions
-- Untrusted third-party actions
-- And more...
-
-### Best Practices
-- Unpinned action versions
-- Hash pinning
-- Older action versions
-- Inconsistent versions
-- Permission checks
-- Matrix strategy
-- Workflow dispatch inputs
-- Artifact retention
-- Environment secrets
-- Deprecated actions
-- Continue-on-error
-- Audit logging
-- Unpinnable actions (Docker, composite, JavaScript)
-- Unpinned packages (npm, Python)
-- And more...
-
-## Writing New Tests
-
-When adding new vulnerability checks:
-
-1. Add a fixture in `conftest.py` if needed
-2. Add test class in appropriate test file
-3. Test both positive (vulnerability detected) and negative (no vulnerability) cases
-4. Verify that the vulnerability link to actsense.dev is present
-5. Check severity levels are appropriate
-
-Example:
+Add `github_actions/checks/test_<issue_type>.py` next to the rule. Call the rule's check function directly and cover the case it reports and the cases it must not report:
 
 ```python
-def test_new_vulnerability(self, workflow_with_new_vulnerability):
-    """Test detection of new vulnerability."""
-    issues = security_rules.check_new_vulnerability(workflow_with_new_vulnerability)
-    
-    vuln_issues = [i for i in issues if i["type"] == "new_vulnerability"]
-    assert len(vuln_issues) > 0
-    assert vuln_issues[0]["severity"] == "high"
-    assert "actsense.dev/vulnerabilities/new_vulnerability" in vuln_issues[0]["evidence"]["vulnerability"]
+from rules.github_actions.checks.secrets_inherit import check
+
+
+def test_flags_secrets_inherit():
+    wf = {"jobs": {"call": {"uses": "./.github/workflows/reusable.yml", "secrets": "inherit"}}}
+    assert [i["type"] for i in check(wf)] == ["secrets_inherit"]
+
+
+def test_ignores_explicit_secrets():
+    wf = {"jobs": {"call": {"uses": "./.github/workflows/reusable.yml", "secrets": {"t": "${{ secrets.T }}"}}}}
+    assert check(wf) == []
 ```
 
+`test_registry.py` already checks the docs links and malformed input for every rule. To make the golden test cover the rule too, add a sample to `github_actions/golden/` that triggers it and regenerate the expected output (see below); `test_every_rule_fires_somewhere_in_the_corpus` fails until some sample does.
 
+## When the golden test fails
+
+The failure lists the findings that disappeared and the ones that appeared for each sample. If the change is intended, regenerate the expected output and review the diff before committing:
+
+```bash
+UPDATE_GOLDEN=1 uv run pytest tests/github_actions/test_golden.py   # or tests/gitlab_ci/test_golden.py
+git diff tests/*/golden/expected.json
+```
+
+See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for common setup problems.

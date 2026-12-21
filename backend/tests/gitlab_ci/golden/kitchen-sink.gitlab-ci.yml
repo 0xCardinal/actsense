@@ -1,0 +1,83 @@
+# Triggers every GitLab rule at least once; see tests/gitlab_ci/test_golden.py.
+spec:
+  inputs:
+    target: {}
+    env:
+      options: [staging, production]
+---
+include:
+  - project: platform/ci
+    ref: main
+    file: /build.yml
+  - project: platform/ci
+    ref: v1.2.0
+    file: /lint.yml
+  - project: platform/other
+    ref: abc1234
+  - remote: http://example.com/ci.yml
+  - component: gitlab.com/acme/build/build@~latest
+  - project: platform/dyn
+    ref: $[[ inputs.target ]]
+variables:
+  GIT_DEPTH: 0
+  CI_DEBUG_TRACE: "true"
+  DB_PASSWORD: hunter2hunter2
+  TRIGGER: "glptt-0123456789abcdef\x30123456789abcdef01234567"
+default:
+  image: node
+build:
+  script:
+    - npm install lodash
+    - pip install requests --extra-index-url https://pypi.internal/simple
+    - echo $[[ inputs.target ]]
+    - eval "$CI_COMMIT_MESSAGE"
+    - curl https://get.example.com | bash
+    - echo "$CI_JOB_TOKEN"
+    - echo "$DEPLOY_TOKEN" >> build.env
+    - docker login -u u -p "$REG_PASS" registry.example.com
+    - 'curl -H "PRIVATE-TOKEN: $GITLAB_TOKEN" https://gitlab.example.com/api/v4/projects'
+    - git clone https://github.com/x/y && ./y/run.sh
+    - curl -o tool https://example.com/tool && chmod +x tool
+    - echo aGVsbG8= | base64 -d | sh
+    - aws s3 ls
+    - aws configure set aws_access_key_id AKIAABCDEFGHIJKLMNOP
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  services: [docker:24-dind]
+  artifacts:
+    paths: [., .env]
+    expire_in: never
+    reports:
+      dotenv: build.env
+  cache:
+    key: x
+    unprotect: true
+    paths: [node_modules]
+  variables:
+    AWS_ACCESS_KEY_ID: $AWS_KEY
+    DOCKER_HOST: unix:///var/run/docker.sock
+  parallel:
+    matrix:
+      - A: [1,2,3,4,5,6,7,8,9,10,11]
+        B: [1,2,3,4,5,6,7,8,9,10]
+        API_TOKEN: ["x"]
+deploy:
+  image:
+    name: alpine:3.20
+    pull_policy: if-not-present
+  needs: [build]
+  environment: production
+  allow_failure: true
+  script:
+    - ./deploy.sh || true
+review:
+  environment: review/$CI_COMMIT_REF_SLUG
+  script: [./review.sh]
+  dependencies: []
+  tags: [k8s]
+  resource_group: r
+downstream:
+  trigger:
+    project: g/p
+    forward:
+      pipeline_variables: true

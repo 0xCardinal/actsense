@@ -21,6 +21,10 @@ _VOLATILE_FIELDS = {
     "severity", "message", "evidence", "recommendation", "line_number",
     "latest_version", "days_old", "commit_date",
     "versions", "version_count", "workflows", "workflow_count",
+    # Set by exploitability.py from the job's context, which can change without changing the finding.
+    "gates", "original_severity", "exploit_path", "cvss",
+    # Set by drift.py and verdicts.py.
+    "drift", "verdict", "ai_validation",
     # Set by this module.
     "fingerprint", "dismissed",
 }

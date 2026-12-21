@@ -5,11 +5,15 @@ from typing import Dict, Any
 
 @pytest.fixture(autouse=True)
 def _isolated_analysis_storage(tmp_path, monkeypatch):
-    """Keep API tests from writing analyses into the real data/analyses store."""
+    """Keep API tests from writing analyses, dismissals or verdicts into the real data/ directory."""
     import main
     from analysis_storage import AnalysisStorage
+    from dismissals import DismissalStore
+    from verdicts import VerdictStore
 
     monkeypatch.setattr(main, "storage", AnalysisStorage(storage_dir=str(tmp_path / "analyses")))
+    monkeypatch.setattr(main, "dismissals", DismissalStore(str(tmp_path / "dismissals.json")))
+    monkeypatch.setattr(main, "verdicts", VerdictStore(str(tmp_path / "verdicts.json")))
 
 
 @pytest.fixture

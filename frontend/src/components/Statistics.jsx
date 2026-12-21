@@ -72,7 +72,7 @@ function Statistics({ data, onFilterChange, onViewModeChange, currentViewMode, c
       )}
 
       <div className="view-mode-toggle" role="tablist" aria-label="View">
-        {['graph', 'table'].map(mode => (
+        {['graph', 'table', 'paths'].map(mode => (
           <button
             key={mode}
             type="button"
@@ -80,10 +80,12 @@ function Statistics({ data, onFilterChange, onViewModeChange, currentViewMode, c
             aria-selected={viewMode === mode}
             className={viewMode === mode ? 'active' : ''}
             onClick={() => !requiresTableView && onViewModeChange && onViewModeChange(mode)}
-            disabled={requiresTableView && mode === 'graph'}
-            title={requiresTableView && mode === 'graph' ? 'This list is only available as a table' : undefined}
+            disabled={requiresTableView && mode !== 'table'}
+            title={requiresTableView && mode !== 'table'
+              ? 'This list is only available as a table'
+              : mode === 'paths' ? 'Attacker inputs, what runs them, and what they reach' : undefined}
           >
-            {mode === 'graph' ? 'Graph' : 'Table'}
+            {{ graph: 'Graph', table: 'Table', paths: 'Paths' }[mode]}
           </button>
         ))}
       </div>

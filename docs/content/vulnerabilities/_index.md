@@ -22,6 +22,7 @@ This section documents all security vulnerabilities detected by actsense. Each v
 - [Older Action Version](/vulnerabilities/older_action_version/)
 - [Inconsistent Action Version](/vulnerabilities/inconsistent_action_version/)
 - [Unpinnable Docker Image](/vulnerabilities/unpinnable_docker_image/)
+- [Unpinned Container Image](/vulnerabilities/unpinned_container_image/)
 - [Unpinnable Composite Subaction](/vulnerabilities/unpinnable_composite_subaction/)
 - [Unpinnable JavaScript Action](/vulnerabilities/unpinned_javascript_resources/)
 
@@ -48,6 +49,7 @@ This section documents all security vulnerabilities detected by actsense. Each v
 - [Hardcoded Container Credentials](/vulnerabilities/hardcoded_container_credentials/)
 - [Secret Detected by TruffleHog](/vulnerabilities/trufflehog_secret_detected/)
 - [Optional Secret Input](/vulnerabilities/optional_secret_input/)
+- [Transitive Secrets Inherit](/vulnerabilities/transitive_secrets_inherit/)
 
 ### Workflow Security
 - [Dangerous Event](/vulnerabilities/dangerous_event/)
@@ -57,6 +59,11 @@ This section documents all security vulnerabilities detected by actsense. Each v
 - [Checkout Full History](/vulnerabilities/checkout_full_history/)
 - [Script Injection](/vulnerabilities/script_injection/)
 - [Shell Injection](/vulnerabilities/shell_injection/)
+- [Env Indirection Injection](/vulnerabilities/env_indirection_injection/)
+- [Workflow Command Injection](/vulnerabilities/workflow_command_injection/)
+- [Step Summary Injection](/vulnerabilities/step_summary_injection/)
+- [Untrusted Docker Build](/vulnerabilities/untrusted_docker_build/)
+- [Untrusted Submodule Checkout](/vulnerabilities/untrusted_submodule_checkout/)
 - [Risky Context Usage](/vulnerabilities/risky_context_usage/)
 - [GitHub Environment File Injection](/vulnerabilities/github_env_injection/)
 - [GitHub Output File Injection](/vulnerabilities/github_output_injection/)
@@ -110,3 +117,8 @@ This section documents all security vulnerabilities detected by actsense. Each v
 - [Artifact Poisoning](/vulnerabilities/artifact_poisoning/)
 - [Cache Poisoning](/vulnerabilities/cache_poisoning/)
 
+### AI & Agentic Workflows
+- [AI Agent Prompt Injection](/vulnerabilities/ai_agent_prompt_injection/)
+- [AI Agent Excessive Privileges](/vulnerabilities/ai_agent_excessive_privileges/)
+- [LLM Output Injection](/vulnerabilities/llm_output_injection/)
+- [MCP Configuration Poisoning](/vulnerabilities/mcp_config_poisoning/)

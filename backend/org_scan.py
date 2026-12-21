@@ -63,11 +63,28 @@ def normalize_repositories(owner: str, repositories: Iterable[str]) -> Tuple[Lis
     return names, rejected
 
 
+DRIFT_KEYS = ("new", "persistent", "severity_changed", "fixed")
+VERDICT_KEYS = ("true_positive", "false_positive", "unreviewed")
+
+
+def drift_counts(drift: Optional[Dict[str, Any]]) -> Optional[Dict[str, int]]:
+    """A repository's drift counts against its previous scan, or None for a first scan."""
+    if not drift or not drift.get("against"):
+        return None
+    counts = drift.get("counts") or {}
+    return {k: counts.get(k, 0) or 0 for k in DRIFT_KEYS}
+
+
 def summarize(results: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Totals across the per-repository results of an org scan."""
     severity_counts = {s: 0 for s in SEVERITIES}
     total_issues = 0
     dismissed = 0
+    max_cvss = 0.0
+    gated = 0
+    verdict_counts = {k: 0 for k in VERDICT_KEYS}
+    drift = {k: 0 for k in DRIFT_KEYS}
+    repos_compared = 0
     by_status: Dict[str, int] = defaultdict(int)
     repos_with_issues = 0
     for r in results:
@@ -80,6 +97,14 @@ def summarize(results: List[Dict[str, Any]]) -> Dict[str, Any]:
             repos_with_issues += 1
         for sev, count in (stats.get("severity_counts") or {}).items():
             severity_counts[sev] = severity_counts.get(sev, 0) + count
+        max_cvss = max(max_cvss, stats.get("max_cvss") or 0)
+        gated += stats.get("gated_issues", 0) or 0
+        for key, count in (stats.get("verdict_counts") or {}).items():
+            verdict_counts[key] = verdict_counts.get(key, 0) + (count or 0)
+        if r.get("drift"):
+            repos_compared += 1
+            for key in DRIFT_KEYS:
+                drift[key] += r["drift"].get(key, 0) or 0
     return {
         "total_repositories": len(results),
         "scanned_repositories": by_status.get("ok", 0) + by_status.get("no_workflows", 0),
@@ -91,6 +116,12 @@ def summarize(results: List[Dict[str, Any]]) -> Dict[str, Any]:
         "dismissed_issues": dismissed,
         "severity_counts": severity_counts,
         "workflow_files": sum(r.get("workflows") or 0 for r in results),
+        "max_cvss": max_cvss,
+        "gated_issues": gated,
+        "verdict_counts": verdict_counts,
+        # Summed over the repositories that had a previous scan to compare with.
+        "drift_counts": drift if repos_compared else None,
+        "repositories_compared": repos_compared,
     }
 
 
@@ -324,6 +355,11 @@ def collect_findings(repository: str, graph_data: Dict[str, Any]) -> List[Dict[s
                 "message": issue.get("message", ""),
                 "job": issue.get("job"),
                 "dismissed": bool(issue.get("dismissed")),
+                "original_severity": issue.get("original_severity"),
+                "cvss": (issue.get("cvss") or {}).get("score"),
+                "cvss_vector": (issue.get("cvss") or {}).get("vector"),
+                "verdict": (issue.get("verdict") or {}).get("verdict") or "unreviewed",
+                "drift": issue.get("drift"),
                 "node": {"id": node["id"], "type": node_type, "label": node.get("label") or node["id"]},
                 "location": location,
                 "target": target,

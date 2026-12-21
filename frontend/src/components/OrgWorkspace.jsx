@@ -64,6 +64,19 @@ function defaultSelection(repositories, max) {
   )
 }
 
+// CVSS 3.1 qualitative bands, so a score reads at the same weight as a severity.
+function cvssBand(score) {
+  if (!score) return 'none'
+  if (score >= 9) return 'critical'
+  if (score >= 7) return 'high'
+  if (score >= 4) return 'medium'
+  return 'low'
+}
+
+const formatCvss = (score) => (score ? Number(score).toFixed(1) : '–')
+
+const VERDICT_SHORT = { true_positive: 'TP', false_positive: 'FP' }
+
 // Stagger list entrances, capped so long lists never wait on animation.
 const stagger = (i) => ({ '--i': Math.min(i, 12) })
 
@@ -403,6 +416,74 @@ function MetricStrip({ stats, repos, actionCount }) {
   )
 }
 
+// Exploitability and review state across the scan: the worst CVSS, how many
+// findings a gate lowered, what is left to review, and change since last scan.
+function TriageStrip({ stats }) {
+  const verdicts = stats.verdict_counts || {}
+  const drift = stats.drift_counts
+  if (stats.max_cvss === undefined && !stats.verdict_counts) return null
+  return (
+    <div className="org-triage" aria-label="Exploitability and review">
+      <span className="org-triage-item">
+        <span className="org-triage-label">Max CVSS</span>
+        <span className={`org-cvss org-cvss--${cvssBand(stats.max_cvss)}`}>{formatCvss(stats.max_cvss)}</span>
+      </span>
+      <span className="org-triage-item" title="Findings whose severity a trigger, permission or condition gate lowered">
+        <span className="org-triage-label">Gated</span>
+        <span className="org-num">{stats.gated_issues ?? 0}</span>
+      </span>
+      <span className="org-triage-item">
+        <span className="org-triage-label">To review</span>
+        <span className="org-num">{verdicts.unreviewed ?? 0}</span>
+      </span>
+      <span className="org-triage-item">
+        <span className="org-triage-label">True positive</span>
+        <span className="org-num">{verdicts.true_positive ?? 0}</span>
+      </span>
+      <span className="org-triage-item">
+        <span className="org-triage-label">False positive</span>
+        <span className="org-num">{verdicts.false_positive ?? 0}</span>
+      </span>
+      <span className="org-triage-item org-triage-drift">
+        <span className="org-triage-label">Since last scan</span>
+        {drift ? (
+          <span className="org-drift" title={`Compared ${plural(stats.repositories_compared || 0, 'repository', 'repositories')} with their previous scan`}>
+            <span className={drift.new ? 'org-drift-new' : 'org-dim'}>{drift.new ? '+' : ''}{drift.new} new</span>
+            <span className={drift.fixed ? 'org-drift-fixed' : 'org-dim'}>{drift.fixed ? '−' : ''}{drift.fixed} fixed</span>
+            {drift.severity_changed ? <span className="org-dim">{drift.severity_changed} re-rated</span> : null}
+          </span>
+        ) : <span className="org-dim">First scan</span>}
+      </span>
+    </div>
+  )
+}
+
+function DriftCell({ drift }) {
+  if (!drift) return <span className="org-zero" title="No previous scan to compare with">–</span>
+  if (!drift.new && !drift.fixed && !drift.severity_changed) return <span className="org-dim">No change</span>
+  return (
+    <span className="org-drift" title={`${drift.new} new, ${drift.fixed} fixed, ${drift.severity_changed} re-rated since the previous scan`}>
+      {drift.new ? <span className="org-drift-new">+{drift.new}</span> : null}
+      {drift.fixed ? <span className="org-drift-fixed">−{drift.fixed}</span> : null}
+      {drift.severity_changed ? <span className="org-dim">~{drift.severity_changed}</span> : null}
+    </span>
+  )
+}
+
+function ReviewCell({ stats }) {
+  const v = stats?.verdict_counts
+  if (!v) return <span className="org-zero">–</span>
+  const title = `${v.true_positive} true positive, ${v.false_positive} false positive, ${v.unreviewed} unreviewed`
+    + (stats.gated_issues ? `; ${stats.gated_issues} lowered by a gate` : '')
+  return (
+    <span className="org-review" title={title}>
+      {v.true_positive ? <span className="org-verdict org-verdict--true_positive">{v.true_positive} TP</span> : null}
+      {v.unreviewed ? <span className="org-dim">{v.unreviewed} to review</span> : null}
+      {!v.true_positive && !v.unreviewed ? <span className="org-dim">Reviewed</span> : null}
+    </span>
+  )
+}
+
 /* ------------------------------------------------------------------ */
 /* Repositories tab                                                    */
 /* ------------------------------------------------------------------ */
@@ -418,7 +499,7 @@ function compareRisk(a, b) {
   for (let i = 0; i < ka.length; i += 1) {
     if (ka[i] !== kb[i]) return kb[i] - ka[i]
   }
-  return a.repository.localeCompare(b.repository)
+  return (b.statistics?.max_cvss || 0) - (a.statistics?.max_cvss || 0) || a.repository.localeCompare(b.repository)
 }
 
 function WorkflowFiles({ files, onShowFindings, onOpenNode, repository }) {
@@ -477,6 +558,9 @@ function RepositoriesTab({ repos, workflows, onOpenRepository, onShowFindings, o
           <col className="org-col-status" />
           <col className="org-col-num org-cell-wf" />
           {SEVERITIES.map(sev => <col key={sev} className="org-col-sev" />)}
+          <col className="org-col-cvss" />
+          <col className="org-col-review org-cell-triage" />
+          <col className="org-col-drift org-cell-triage" />
           <col className="org-col-action" />
         </colgroup>
         <thead>
@@ -490,6 +574,9 @@ function RepositoriesTab({ repos, workflows, onOpenRepository, onShowFindings, o
                 <span className="org-th-sev">{SEVERITY_SHORT[sev]}</span>
               </th>
             ))}
+            <th className="num" title="Highest CVSS 3.1 score among the repository's findings">CVSS</th>
+            <th className="org-cell-triage">Review</th>
+            <th className="org-cell-triage" title="Change since the repository's previous scan">Drift</th>
             <th><span className="visually-hidden">Open</span></th>
           </tr>
         </thead>
@@ -542,6 +629,13 @@ function RepositoriesTab({ repos, workflows, onOpenRepository, onShowFindings, o
                     {scanned ? (counts[sev] || <span className="org-zero">–</span>) : ''}
                   </td>
                 ))}
+                <td className="num org-num" title={r.statistics?.max_cvss ? `Highest CVSS ${formatCvss(r.statistics.max_cvss)}` : undefined}>
+                  {scanned && r.statistics?.max_cvss
+                    ? <span className={`org-cvss org-cvss--${cvssBand(r.statistics.max_cvss)}`}>{formatCvss(r.statistics.max_cvss)}</span>
+                    : (scanned ? <span className="org-zero">–</span> : '')}
+                </td>
+                <td className="org-cell-triage">{scanned && (r.statistics?.total_issues ?? 0) > 0 ? <ReviewCell stats={r.statistics} /> : ''}</td>
+                <td className="org-cell-triage">{scanned ? <DriftCell drift={r.drift} /> : ''}</td>
                 <td className="org-row-action">
                   {openable && (
                     <span className="org-row-actions">
@@ -569,7 +663,7 @@ function RepositoriesTab({ repos, workflows, onOpenRepository, onShowFindings, o
               </tr>
               {expanded && (
                 <tr className="org-detail-row">
-                  <td colSpan={SEVERITIES.length + 4}>
+                  <td colSpan={SEVERITIES.length + 7}>
                     <WorkflowFiles
                       files={filesByRepo ? (filesByRepo[r.repository] || []) : null}
                       repository={r.repository}
@@ -596,6 +690,18 @@ function worstSeverity(items) {
   return items.reduce((worst, f) => (SEVERITY_RANK[f.severity] < SEVERITY_RANK[worst] ? f.severity : worst), 'low')
 }
 
+const maxScore = (items) => items.reduce((max, f) => Math.max(max, f.cvss || 0), 0)
+
+// Worst first: by severity then score, or by score then severity.
+const FINDING_ORDER = {
+  severity: (a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (b.cvss || 0) - (a.cvss || 0),
+  cvss: (a, b) => (b.cvss || 0) - (a.cvss || 0) || SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity],
+}
+const GROUP_ORDER = {
+  severity: (a, b) => SEVERITY_RANK[worstSeverity(a.items)] - SEVERITY_RANK[worstSeverity(b.items)] || maxScore(b.items) - maxScore(a.items),
+  cvss: (a, b) => maxScore(b.items) - maxScore(a.items) || SEVERITY_RANK[worstSeverity(a.items)] - SEVERITY_RANK[worstSeverity(b.items)],
+}
+
 function FindingRow({ finding, showRepository, showRule, onOpen, active }) {
   const { location, target } = finding
   return (
@@ -603,7 +709,14 @@ function FindingRow({ finding, showRepository, showRule, onOpen, active }) {
       className={`org-finding ${finding.dismissed ? 'is-dismissed' : ''} ${onOpen ? 'is-openable' : ''} ${active ? 'is-active' : ''}`}
       onClick={onOpen ? () => onOpen(finding) : undefined}
     >
-      <SevPill severity={finding.severity} />
+      <span className="org-finding-score">
+        <SevPill severity={finding.severity} />
+        {finding.cvss ? (
+          <span className={`org-cvss org-cvss--${cvssBand(finding.cvss)}`} title={finding.cvss_vector || 'CVSS 3.1'}>
+            {formatCvss(finding.cvss)}
+          </span>
+        ) : null}
+      </span>
       <div className="org-finding-body">
         {showRule && <p className="org-finding-rule">{ruleTitle(finding.type)}</p>}
         {onOpen ? (
@@ -633,6 +746,16 @@ function FindingRow({ finding, showRepository, showRule, onOpen, active }) {
             </ExtLink>
           )}
           {finding.job && <span className="org-ref">job <span className="org-mono">{finding.job}</span></span>}
+          {VERDICT_SHORT[finding.verdict] && (
+            <span className={`org-verdict org-verdict--${finding.verdict}`} title={finding.verdict === 'true_positive' ? 'Reviewed: true positive' : 'Reviewed: false positive'}>
+              {VERDICT_SHORT[finding.verdict]}
+            </span>
+          )}
+          {finding.original_severity && (
+            <span className="org-tag" title={`Rule severity ${finding.original_severity}, lowered by a gate`}>gated</span>
+          )}
+          {finding.drift === 'new' && <span className="org-tag is-warn" title="Not in the previous scan">New</span>}
+          {finding.drift === 'severity_changed' && <span className="org-tag" title="Severity changed since the previous scan">Re-rated</span>}
           {finding.dismissed && <span className="org-tag">Dismissed</span>}
         </div>
       </div>
@@ -666,6 +789,7 @@ function FindingGroup({ group, mode, index, defaultOpen, onOpenFinding, activeFi
   const ruleCount = new Set(group.items.map(f => f.type)).size
   const docs = mode === 'rule' ? group.items[0]?.docs_url : null
   const counts = group.items.reduce((acc, f) => ({ ...acc, [f.severity]: (acc[f.severity] || 0) + 1 }), {})
+  const maxCvss = maxScore(group.items)
 
   return (
     <li className="org-group org-enter" style={stagger(index)}>
@@ -679,6 +803,9 @@ function FindingGroup({ group, mode, index, defaultOpen, onOpenFinding, activeFi
           </span>
         </button>
         <span className="org-group-counts">
+          {maxCvss ? (
+            <span className={`org-cvss org-cvss--${cvssBand(maxCvss)}`} title="Highest CVSS in this group">{formatCvss(maxCvss)}</span>
+          ) : null}
           {SEVERITIES.filter(s => counts[s]).map(s => (
             <span key={s} className={`org-group-count org-sev--${s}`} title={`${counts[s]} ${s}`}>
               <SevDot severity={s} />
@@ -720,7 +847,7 @@ function FindingGroup({ group, mode, index, defaultOpen, onOpenFinding, activeFi
 
 function FindingsTab({ state, filter, onFilterChange, onRetry, onOpenFinding, activeFingerprint, ownerType }) {
   const { findings, loading, error } = state
-  const { query, severities, mode, showDismissed, repository, action, path } = filter
+  const { query, severities, mode, sort, showDismissed, repository, action, path } = filter
   const onAction = (f) => (!action || usesTarget(f.node) === action) && (!path || f.location?.path === path)
 
   const dismissedCount = useMemo(() => (findings || []).filter(f => f.dismissed).length, [findings])
@@ -732,7 +859,7 @@ function FindingsTab({ state, filter, onFilterChange, onRetry, onOpenFinding, ac
       (severities.size === 0 || severities.has(f.severity)) &&
       (!repository || f.repository === repository) &&
       onAction(f) &&
-      (!q || [f.message, f.type, ruleTitle(f.type), f.repository, f.location?.path, f.target?.label, f.node?.label]
+      (!q || [f.message, f.type, ruleTitle(f.type), f.repository, f.location?.path, f.target?.label, f.node?.label, f.verdict?.replace('_', ' ')]
         .some(v => v && String(v).toLowerCase().includes(q)))
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -759,10 +886,10 @@ function FindingsTab({ state, filter, onFilterChange, onRetry, onOpenFinding, ac
     return [...map.entries()]
       .map(([key, items]) => ({
         key,
-        items: items.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.repository.localeCompare(b.repository)),
+        items: items.sort((a, b) => FINDING_ORDER[sort](a, b) || a.repository.localeCompare(b.repository)),
       }))
-      .sort((a, b) => SEVERITY_RANK[worstSeverity(a.items)] - SEVERITY_RANK[worstSeverity(b.items)] || b.items.length - a.items.length)
-  }, [filtered, mode])
+      .sort((a, b) => GROUP_ORDER[sort](a, b) || b.items.length - a.items.length)
+  }, [filtered, mode, sort])
 
   const set = (patch) => onFilterChange({ ...filter, ...patch })
   const clear = () => set({ query: '', severities: new Set(), repository: null, action: null, path: null })
@@ -820,6 +947,20 @@ function FindingsTab({ state, filter, onFilterChange, onRetry, onOpenFinding, ac
           ))}
         </div>
         <span className="org-toolbar-spacer" />
+        <div className="org-segmented" role="radiogroup" aria-label="Sort by">
+          {[['severity', 'Severity'], ['cvss', 'CVSS']].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={sort === value}
+              className={`org-segment ${sort === value ? 'is-active' : ''}`}
+              onClick={() => set({ sort: value })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="org-segmented" role="radiogroup" aria-label="Group by">
           {[['rule', 'By rule'], ['repository', 'By repo']].map(([value, label]) => (
             <button
@@ -1248,7 +1389,7 @@ function InventoryTab({ org, ownerType, inventory: rawInventory, workflows, work
 /* Scan results                                                        */
 /* ------------------------------------------------------------------ */
 
-const EMPTY_FILTER = { query: '', severities: new Set(), mode: 'rule', showDismissed: false, repository: null, action: null, path: null }
+const EMPTY_FILTER = { query: '', severities: new Set(), mode: 'rule', sort: 'severity', showDismissed: false, repository: null, action: null, path: null }
 
 function useOrgFindings(scanId, enabled, refreshKey) {
   const [state, setState] = useState({ findings: null, workflows: null, loading: false, error: null })
@@ -1331,6 +1472,12 @@ function OrgScanResults({ scan, running, progress, onOpenRepository, onCancel, o
             <button type="button" className="org-btn" onClick={onCancel}>Cancel</button>
           ) : (
             <>
+              {scan.id && (stats.total_issues ?? 0) > 0 && (
+                <span className="org-export" role="group" aria-label="Export every repository's findings">
+                  <a className="org-btn" href={`/api/org-scans/${encodeURIComponent(scan.id)}/export?format=sarif`} download title="SARIF 2.1.0, one run per repository">SARIF</a>
+                  <a className="org-btn" href={`/api/org-scans/${encodeURIComponent(scan.id)}/export?format=csv`} download title="CSV with a repository column">CSV</a>
+                </span>
+              )}
               {scan.id && (
                 <button type="button" className="org-btn" onClick={copyLink} aria-live="polite">
                   {copied ? 'Link copied' : 'Copy link'}
@@ -1361,6 +1508,7 @@ function OrgScanResults({ scan, running, progress, onOpenRepository, onCancel, o
       )}
 
       {!running && <MetricStrip stats={stats} repos={repos} actionCount={inventory.length} />}
+      {!running && <TriageStrip stats={stats} />}
 
       <div className="org-tabs" role="tablist" aria-label="Scan views">
         {tabs.map(([key, label, count]) => (

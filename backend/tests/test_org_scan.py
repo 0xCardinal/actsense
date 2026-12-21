@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import main
 import org_scan
 from analysis_storage import AnalysisStorage
+from verdicts import VerdictStore
 from dismissals import DismissalStore
 from github_client import GitHubClient, RATE_LIMIT_DETAIL
 
@@ -150,6 +151,29 @@ class TestAggregation:
         assert s["dismissed_issues"] == 1
         assert s["severity_counts"] == {"critical": 0, "high": 2, "medium": 0, "low": 1}
         assert s["workflow_files"] == 0
+        assert s["drift_counts"] is None
+
+    def test_summarize_exploitability_and_drift(self):
+        results = [
+            {"status": "ok", "drift": {"new": 1, "persistent": 2, "severity_changed": 0, "fixed": 3},
+             "statistics": {"total_issues": 3, "max_cvss": 8.1, "gated_issues": 1,
+                            "verdict_counts": {"true_positive": 1, "false_positive": 0, "unreviewed": 2}}},
+            {"status": "ok", "drift": None,
+             "statistics": {"total_issues": 1, "max_cvss": 9.3, "gated_issues": 0,
+                            "verdict_counts": {"true_positive": 0, "false_positive": 1, "unreviewed": 0}}},
+        ]
+        s = org_scan.summarize(results)
+        assert s["max_cvss"] == 9.3
+        assert s["gated_issues"] == 1
+        assert s["verdict_counts"] == {"true_positive": 1, "false_positive": 1, "unreviewed": 2}
+        assert s["drift_counts"] == {"new": 1, "persistent": 2, "severity_changed": 0, "fixed": 3}
+        assert s["repositories_compared"] == 1
+
+    def test_drift_counts(self):
+        assert org_scan.drift_counts(None) is None
+        assert org_scan.drift_counts({"against": None, "counts": {"new": 0}}) is None
+        assert org_scan.drift_counts({"against": "x", "counts": {"new": 2, "fixed": 1}}) == \
+            {"new": 2, "persistent": 0, "severity_changed": 0, "fixed": 1}
 
     def test_action_inventory(self):
         data = {
@@ -201,9 +225,11 @@ class TestOrgScanStorage:
 def api(tmp_path):
     storage = AnalysisStorage(storage_dir=str(tmp_path / "analyses"))
     store = DismissalStore(path=str(tmp_path / "dismissals.json"))
+    verdict_store = VerdictStore(path=str(tmp_path / "verdicts.json"))
     fake_client = MagicMock()
     fake_client.aclose = AsyncMock()
     with patch.object(main, "storage", storage), patch.object(main, "dismissals", store), \
+            patch.object(main, "verdicts", verdict_store), \
             patch.object(main, "GitHubClient", return_value=fake_client):
         yield TestClient(main.app), storage, fake_client
 
@@ -546,6 +572,49 @@ class TestOrgFindingsEndpoint:
         assert sorted(w["repository"] for w in workflows) == ["acme/api", "acme/web"]
         assert all(w["path"] == ".github/workflows/ci.yml" for w in workflows)
         assert all(f["location"]["url"].startswith("https://github.com/acme/") for f in findings)
+
+    def test_org_repositories_are_scored_triaged_and_drifted(self, api):
+        client, _, _ = api
+        with patch.object(main, "audit_repository", side_effect=_fake_audit):
+            first = client.post("/api/audit/org", json={"org": "acme", "repositories": ["api"]}).json()
+        repo = first["repositories"][0]
+        assert repo["drift"] is None  # nothing to compare a first scan with
+        assert repo["statistics"]["max_cvss"] > 0
+        assert repo["statistics"]["verdict_counts"]["unreviewed"] == 1
+
+        finding = client.get(f"/api/org-scans/{first['id']}/findings").json()["findings"][0]
+        assert finding["cvss"] > 0 and finding["cvss_vector"].startswith("CVSS:3.1/")
+        assert finding["verdict"] == "unreviewed"
+        client.post(f"/api/analyses/{repo['analysis_id']}/verdicts",
+                    json={"fingerprints": [finding["fingerprint"]], "verdict": "true_positive"})
+        scan = client.get(f"/api/org-scans/{first['id']}").json()
+        assert scan["statistics"]["verdict_counts"]["true_positive"] == 1
+        assert client.get(f"/api/org-scans/{first['id']}/findings").json()["findings"][0]["verdict"] == "true_positive"
+
+        # A second scan of the same repository is compared with the first, like a single audit.
+        with patch.object(main, "audit_repository", side_effect=_fake_audit):
+            second = client.post("/api/audit/org", json={"org": "acme", "repositories": ["api"]}).json()
+        assert second["repositories"][0]["drift"] == {"new": 0, "persistent": 1, "severity_changed": 0, "fixed": 0}
+        assert second["statistics"]["drift_counts"]["persistent"] == 1
+        analysis = client.get(f"/api/analyses/{second['repositories'][0]['analysis_id']}").json()
+        assert analysis["drift"]["against"] == repo["analysis_id"]
+
+    def test_org_export(self, api):
+        client, _, _ = api
+        with patch.object(main, "audit_repository", side_effect=_fake_audit):
+            body = client.post("/api/audit/org", json={"org": "acme", "repositories": ["api", "web", "broken"]}).json()
+        sarif = client.get(f"/api/org-scans/{body['id']}/export?format=sarif")
+        assert sarif.status_code == 200
+        runs = sarif.json()["runs"]
+        assert sorted(r["versionControlProvenance"][0]["repositoryUri"] for r in runs) == \
+            ["https://github.com/acme/api", "https://github.com/acme/web"]
+        assert all(len(r["results"]) == 1 for r in runs)
+        csv_resp = client.get(f"/api/org-scans/{body['id']}/export?format=csv")
+        lines = csv_resp.text.strip().splitlines()
+        assert lines[0].startswith("repository,fingerprint,severity")
+        assert sorted(line.split(",")[0] for line in lines[1:]) == ["acme/api", "acme/web"]
+        assert 'filename="actsense-org-acme.csv"' in csv_resp.headers["content-disposition"]
+        assert client.get(f"/api/org-scans/{body['id']}/export?format=llm").status_code == 400
 
     def test_findings_unknown_scan(self, api):
         client, _, _ = api

@@ -10,7 +10,17 @@ actsense/
 │   ├── main.py                 # FastAPI application
 │   ├── github_client.py        # GitHub API client
 │   ├── workflow_parser.py       # YAML parsing
-│   ├── security_auditor.py     # Security checks facade (65+ checks)
+│   ├── security_auditor.py     # Runs the GitHub Actions rules
+│   ├── gitlab_auditor.py       # Runs the GitLab CI/CD rules
+│   ├── rules/
+│   │   ├── registry.py         # Rule declaration, discovery and runner
+│   │   ├── common/             # Helpers shared by both platforms
+│   │   ├── github_actions/
+│   │   │   ├── checks/         # One file per issue type
+│   │   │   └── helpers/        # Shared helpers for the checks
+│   │   └── gitlab_ci/
+│   │       ├── checks/         # One file per issue type
+│   │       └── helpers/        # .gitlab-ci.yml parsing
 │   ├── graph_builder.py         # Dependency graph builder
 │   ├── repo_cloner.py          # Git repository cloning
 │   ├── analysis_storage.py     # Analysis persistence
@@ -281,29 +291,35 @@ Delete an analysis by ID.
 
 ## Adding New Security Checks
 
-1. Add a new static method to `SecurityAuditor` class in `backend/security_auditor.py`:
+Each check is one file named after the issue type it reports:
+
+1. Add `backend/rules/github_actions/checks/your_issue_type.py`:
 ```python
-@staticmethod
-def check_your_new_check(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Check for your security issue."""
-    issues = []
-    # Your check logic
-    if condition:
-        issues.append({
-            "type": "your_issue_type",
-            "severity": "high|medium|low",
-            "message": "Issue description",
-            "recommendation": "How to fix"
-        })
-    return issues
+from rules.github_actions.helpers.workflow import iter_steps
+from rules.registry import Rule
+
+RULE = Rule(
+    id="your_issue_type",
+    severity="high",
+    category="Workflow Security",  # its heading in docs/content/vulnerabilities/_index.md
+    locate=["run:"],               # strings used to find the issue's line number
+)
+
+
+@RULE.check
+def check(workflow):
+    return [
+        RULE.issue(f"Job '{job_name}' does X", job=job_name, recommendation="How to fix it.")
+        for job_name, step in iter_steps(workflow)
+        if condition
+    ]
 ```
 
-2. Add the check to `audit_workflow` method:
-```python
-issues.extend(SecurityAuditor.check_your_new_check(workflow))
-```
+2. Add tests in `backend/tests/github_actions/checks/test_your_issue_type.py`.
 
-3. For action-specific checks, add to `audit_action` method.
+3. Add `docs/content/vulnerabilities/your_issue_type.md`, list it in `_index.md`, and run `python3 docs/scripts/build_checks_data.py`.
+
+The registry finds the rule on its own, so there is nothing else to wire up. GitLab CI/CD checks follow the same pattern under `rules/gitlab_ci/checks/` (with `@RULE.pipeline_check`), `tests/gitlab_ci/checks/` and `docs/content/gitlab/`. See [AGENTS.md](AGENTS.md#how-to-add-a-new-security-check) for the full guide.
 
 ## Frontend Components
 

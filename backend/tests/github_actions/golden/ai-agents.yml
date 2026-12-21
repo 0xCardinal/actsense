@@ -1,0 +1,40 @@
+name: AI agents
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  pull_request_target:
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          allowed_tools: "Bash,Read,Edit"
+          allowed_non_write_users: "*"
+          prompt: |
+            Triage and fix this issue:
+            ${{ github.event.issue.body }}
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - id: ai
+        uses: actions/ai-inference@v1
+        with:
+          prompt: Pick one label for issue ${{ github.event.issue.number }}
+      - run: gh issue edit ${{ github.event.issue.number }} --add-label ${{ steps.ai.outputs.response }}
+  review:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request_target'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: claude -p "Review this pull request" --dangerously-skip-permissions

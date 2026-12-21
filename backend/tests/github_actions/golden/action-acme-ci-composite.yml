@@ -1,0 +1,34 @@
+# =============================================================================
+# VULNERABLE BY DESIGN — composite action for training / ActSense demos.
+# Install at repo root; consume as: your-org/this-repo@v1.0.0
+# =============================================================================
+name: "ACME CI composite (insecure demo)"
+description: "Composite with nested actions and a docker:// step (demo only)."
+
+branding:
+  icon: "alert-octagon"
+  color: "red"
+
+inputs:
+  dummy-input:
+    description: "Passed through to shell (untrusted in real life)"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    # Nested third-party action — tag not SHA (contributes to supply-chain graph)
+    - name: Setup Node
+      uses: actions/setup-node@v3
+      with:
+        node-version: "18"
+
+    # OCI image as an action (shows docker-style node in the dependency graph)
+    - name: Run tool in minimal image
+      uses: docker://alpine:3.16
+
+    - name: Use dummy input in shell (more risky context when called from a PR workflow)
+      shell: bash
+      run: |
+        echo "dummy-input from caller: ${{ inputs.dummy-input }}"

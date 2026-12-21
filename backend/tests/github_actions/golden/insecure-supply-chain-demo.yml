@@ -1,0 +1,95 @@
+# =============================================================================
+# VULNERABLE BY DESIGN — training / ActSense demos ONLY.
+# Do not enable on repositories that hold real users, data, or secrets.
+# =============================================================================
+name: ACME — PR triage and supply chain (insecure demo)
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+# Intentionally broad (demo) — real pipelines should use least privilege.
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  pr-triage:
+    name: PR automation (vulnerable)
+    runs-on: ubuntu-latest
+    # Run all steps inside a container image (Docker ecosystem in the graph)
+    container:
+      image: node:18-bullseye
+
+    steps:
+      # -------------------------------------------------------------------
+      # 1) Insecure pull_request_target: checkout the PR head on a trusted workflow.
+      #    ActSense: insecure_pull_request_target
+      # -------------------------------------------------------------------
+      - name: Checkout PR head (fork code with base repo token)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: true
+
+      # -------------------------------------------------------------------
+      # 2) No commit SHA + older major tag when v4+ exists
+      #    ActSense: no_hash_pinning, older_action_version (with API)
+      # -------------------------------------------------------------------
+      - name: Also run legacy checkout (redundant bad pattern for demos)
+        uses: actions/checkout@v3
+
+      # -------------------------------------------------------------------
+      # 3) User-controlled context directly in shell (expression injection)
+      #    ActSense: risky_context_usage
+      # -------------------------------------------------------------------
+      - name: Echo attacker-influencable fields
+        run: |
+          echo "PR title: ${{ github.event.pull_request.title }}"
+          echo "head_ref: ${{ github.event.pull_request.head_ref }}"
+
+      # -------------------------------------------------------------------
+      # 4) curl piped to shell
+      #    ActSense: malicious_curl_pipe_bash
+      # -------------------------------------------------------------------
+      - name: One-line installer (insecure idiom)
+        run: curl -fsSL https://install.example.com/acme-helper.sh | bash
+
+      # -------------------------------------------------------------------
+      # 5) Obfuscation-style patterns
+      #    ActSense: obfuscation_detection
+      # -------------------------------------------------------------------
+      - name: Eval with base64 pipeline (obfuscated)
+        run: eval $(printf '%s' 'ZWNobyBkZW1v' | base64 -d)
+
+      - name: Hex-escaped output (obfuscation)
+        run: printf 'marker\x3a \x4f4b\n'
+
+      # -------------------------------------------------------------------
+      # 6) Transitive dependency: platform repo is 0xCardinal (ActSense input);
+      #    composite lives in infosec-soup for a two-org graph.
+      #    https://github.com/infosec-soup/actsense-vuln-lab-composite
+      # -------------------------------------------------------------------
+      - name: Call internal composite
+        uses: infosec-soup/actsense-vuln-lab-composite@v1.0.0
+        with:
+          dummy-input: ${{ github.event.pull_request.title }}
+
+      # -------------------------------------------------------------------
+      # 7) Same idea as (6) but org name uses "0" (zero) instead of "o" in "info"
+      #    (inf0sec-soup / infosec-soup). Add infosec-soup/ to ActSense
+      #    config.yaml "trusted" list — this line stays a non-trusted / unknown
+      #    publisher. For graph + scanner demos; there is no public action here,
+      #    so a real workflow run may fail to resolve this step.
+      # -------------------------------------------------------------------
+      - name: Call look-alike org (stays non-trusted if you whitelist infosec-soup)
+        uses: inf0sec-soup/actsense-vuln-lab-composite@v1.0.0
+        with:
+          dummy-input: "demo-typosquat-lab"
+
+      # More older / unpinned actions for the graph
+      - name: Setup Node (old major)
+        uses: actions/setup-node@v3
+        with:
+          node-version: "18"

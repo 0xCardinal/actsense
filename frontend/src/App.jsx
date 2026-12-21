@@ -10,12 +10,17 @@ import TransitiveDependenciesTable from './components/TransitiveDependenciesTabl
 import NodesTable from './components/NodesTable'
 import IssuesTable from './components/IssuesTable'
 import IssueDetailsModal from './components/IssueDetailsModal'
+import FindingPage from './components/FindingPage'
 import SearchOverlay from './components/SearchOverlay'
 import SearchResultsPage from './components/SearchResultsPage'
 import YAMLEditorPanel from './components/YAMLEditorPanel'
 import HomeBackdrop from './components/HomeBackdrop'
+import AnalysisToolbar from './components/AnalysisToolbar'
+import ExploitPathsView from './components/ExploitPathsView'
+import ArchivedFindings from './components/ArchivedFindings'
 import OrgWorkspace from './components/OrgWorkspace'
 import { DismissalContext, withoutDismissed } from './dismissals'
+import { pickLocalRepository, readLocalRepository } from './localRepository'
 import './App.css'
 
 // Keep ?org-scan=<id> in the address bar so a scan survives a reload and can be shared.
@@ -51,6 +56,7 @@ function App() {
   const [savedYAMLContent, setSavedYAMLContent] = useState(null)
   const [auditTarget, setAuditTarget] = useState('')
   const [elapsed, setElapsed] = useState(0)
+  const [rechecking, setRechecking] = useState(false)
   // Organization scans: the repository picker, the scan (live or stored),
   // and whether the org view or a single repository's graph is showing.
   const [orgPicker, setOrgPicker] = useState(null)
@@ -72,6 +78,8 @@ function App() {
     inputFormRef.current?.setRepository(value)
   }, [])
   const auditAbortRef = useRef(null)
+  // The folder behind the last local audit, so a recheck can read it again.
+  const localFolderRef = useRef(null)
   const logsEndRef = useRef(null)
 
   useEffect(() => {
@@ -88,7 +96,13 @@ function App() {
     setGraphData(analysis?.graph || null)
     setStatistics(analysis?.statistics || null)
     setAnalysisMeta(analysis?.id
-      ? { id: analysis.id, target: analysis.repository || analysis.action || null }
+      ? {
+          id: analysis.id,
+          target: analysis.repository || analysis.action || null,
+          isLocal: analysis.method === 'local',
+          drift: analysis.drift || null,
+          archived: analysis.archived || [],
+        }
       : null)
   }, [])
 
@@ -220,13 +234,59 @@ function App() {
     })
   }, [visibleGraph])
 
-  const handleIssueSelect = useCallback((issue) => {
+  // A finding opens as its own page over the current view. It gets a history
+  // entry, so the browser's Back button returns to where it was opened from.
+  const findingFromHistory = useRef(false)
+  const handleIssueSelect = useCallback((issue, { replace = false } = {}) => {
     setSelectedNode(null)
+    setShowSearchResults(false)
     setSelectedIssue({
       ...issue,
       otherInstances: findOtherIssueInstances(issue),
     })
+    const state = { actsenseFinding: issue?.fingerprint || true }
+    if (replace || findingFromHistory.current) {
+      window.history.replaceState(state, '')
+    } else {
+      window.history.pushState(state, '')
+    }
+    findingFromHistory.current = true
   }, [findOtherIssueInstances])
+
+  const closeFinding = useCallback(() => {
+    if (findingFromHistory.current) {
+      window.history.back()  // the popstate handler clears the page
+    } else {
+      setSelectedIssue(null)
+    }
+  }, [])
+
+  // Anything else that closes the page (loading another analysis, a reset)
+  // leaves its history entry behind; Back over it is then a no-op.
+  useEffect(() => {
+    if (!selectedIssue) findingFromHistory.current = false
+  }, [selectedIssue])
+
+  useEffect(() => {
+    const onPop = () => {
+      findingFromHistory.current = false
+      setSelectedIssue(null)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const openFingerprint = useCallback((fingerprint) => {
+    for (const node of graphData?.nodes || []) {
+      const found = (node.issues || []).find(i => i.fingerprint === fingerprint)
+      if (found) {
+        handleIssueSelect({ ...found, nodeId: node.id, nodeLabel: node.label }, { replace: true })
+        return
+      }
+    }
+  }, [graphData, handleIssueSelect])
+
+  const findingBackLabel = { graph: 'Graph', table: 'Findings', paths: 'Exploit paths', archived: 'Archived' }[viewMode] || 'Back'
 
   // Open a stored org scan from an ?org-scan=<id> link (only on mount)
   useEffect(() => {
@@ -401,8 +461,11 @@ function App() {
     setSelectedNode(null)
     setSelectedIssue(null)
     
+    // A local audit's name would be looked up on GitHub if submitted.
     const repositoryName = analysis.repository || analysis.action || ''
-    if (repositoryName) {
+    if (analysis.method === 'local') {
+      setFormInput('')
+    } else if (repositoryName) {
       setFormInput(repositoryName)
     }
   })
@@ -415,6 +478,13 @@ function App() {
       .then(scan => { if (scan) setOrgScan(scan) })
       .catch(() => {})
   }, [orgScan?.id])
+
+  // A dismissal or verdict changes the org scan's counts and findings too.
+  const syncOrgScan = useCallback(() => {
+    if (!orgScan) return
+    setOrgFindingsVersion(v => v + 1)
+    refreshOrgScan()
+  }, [orgScan, refreshOrgScan])
 
   // Dismiss or restore a finding. The server answers with the analysis as it
   // now reads, counts included.
@@ -434,13 +504,77 @@ function App() {
       throw new Error(detail)
     }
     showAnalysis(await response.json())
-    if (orgScan) {
-      setOrgFindingsVersion(v => v + 1)
-      refreshOrgScan()
+    syncOrgScan()
+  }, [analysisMeta, showAnalysis, syncOrgScan])
+
+  // POST to the analysis and show the analysis the server answers with.
+  const postToAnalysis = useCallback(async (path, body) => {
+    const response = await fetch(`/api/analyses/${analysisMeta.id}/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let payload = null
+    try {
+      payload = await response.json()
+    } catch {
+      // handled below
     }
-  }, [analysisMeta, showAnalysis, orgScan, refreshOrgScan])
+    if (!response.ok) throw new Error(payload?.detail || `Request failed (${response.status})`)
+    return payload
+  }, [analysisMeta])
+
+  const findIssue = useCallback((fingerprint) => {
+    for (const node of graphData?.nodes || []) {
+      const found = (node.issues || []).find(issue => issue.fingerprint === fingerprint)
+      if (found) return found
+    }
+    return null
+  }, [graphData])
+
+  const handleRecheck = useCallback(async () => {
+    setRechecking(true)
+    setError(null)
+    try {
+      const body = { github_token: formValuesRef.current.token || undefined }
+      let folder = null
+      if (analysisMeta.isLocal) {
+        const known = localFolderRef.current
+        folder = known?.target === analysisMeta.target && known.source.live ? known.source : await pickLocalRepository()
+        if (!folder) return
+        body.local = await readLocalRepository(folder)
+      }
+      const result = await postToAnalysis('recheck', body)
+      if (folder) localFolderRef.current = { target: result.repository, source: folder }
+      showAnalysis(result)
+      setSelectedNode(null)
+      setSelectedIssue(null)
+      if (window.refreshAnalysisHistory) window.refreshAnalysisHistory()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setRechecking(false)
+    }
+  }, [analysisMeta, postToAnalysis, showAnalysis])
 
   const dismissalActions = useMemo(() => ({
+    analysisId: shareMode ? null : analysisMeta?.id || null,
+    canReview: Boolean(analysisMeta?.target) && !shareMode,
+    findIssue,
+    setVerdict: async (fingerprints, verdict, note) => {
+      showAnalysis(await postToAnalysis('verdicts', { fingerprints, verdict, note }))
+      syncOrgScan()
+    },
+    validate: async (fingerprints) => {
+      const result = await postToAnalysis('validate', {
+        fingerprints,
+        github_token: formValuesRef.current.token || undefined,
+      })
+      const failed = Object.values(result.results || {}).find(r => r.error)
+      showAnalysis(result.analysis)
+      syncOrgScan()
+      if (failed) throw new Error(failed.error)
+    },
     canDismiss: Boolean(analysisMeta?.target) && !shareMode,
     dismiss: (issue, reason) => updateDismissal({
       method: 'POST',
@@ -451,7 +585,7 @@ function App() {
       method: 'DELETE',
       path: `/${encodeURIComponent(issue.fingerprint)}`,
     }),
-  }), [analysisMeta, shareMode, updateDismissal])
+  }), [analysisMeta, shareMode, updateDismissal, findIssue, postToAnalysis, showAnalysis, syncOrgScan])
 
   const readErrorDetail = async (response, fallback) => {
     try {
@@ -694,7 +828,20 @@ function App() {
     setFormInput(scan.org)
   })
 
-  const handleAudit = async (data) => {
+  const handleAuditLocal = async () => {
+    try {
+      const source = await pickLocalRepository()
+      if (!source) return
+      setError(null)
+      const local = await readLocalRepository(source)
+      setFormInput('')
+      await handleAudit({ local, github_token: formValuesRef.current.token || undefined }, source)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const handleAudit = async (data, localSource = null) => {
     if (data.org) {
       handleOrgLookup(data)
       return
@@ -708,7 +855,7 @@ function App() {
     runLayoutTransition(() => {
       setLoading(true)
       setError(null)
-      setAuditTarget(data.repository || data.action || '')
+      setAuditTarget(data.repository || data.action || data.local?.repository || data.local?.name || '')
       setLoadingLogs([])
       setLoadingStage('Connecting…')
     })
@@ -767,6 +914,7 @@ function App() {
                 }
               } else if (eventType === 'result') {
                 receivedResult = true
+                if (localSource) localFolderRef.current = { target: parsed.repository, source: localSource }
                 setOrgView(false)
                 setOrgScanParam(null)
                 setSelectedNode(null)
@@ -834,6 +982,7 @@ function App() {
                 ref={inputFormRef}
                 variant="hero"
                 onAudit={handleAudit}
+                onAuditLocal={handleAuditLocal}
                 loading={loading}
                 onOpenYAMLEditor={() => setShowYAMLEditor(true)}
                 defaults={formValuesRef.current}
@@ -944,6 +1093,7 @@ function App() {
               <InputForm
                 ref={inputFormRef}
                 onAudit={handleAudit}
+                onAuditLocal={handleAuditLocal}
                 loading={loading}
                 onOpenYAMLEditor={() => setShowYAMLEditor(true)}
                 defaults={formValuesRef.current}
@@ -981,6 +1131,13 @@ function App() {
                   onViewModeChange={setViewMode}
                   currentViewMode={viewMode}
                   currentFilter={graphFilter}
+                />
+                <AnalysisToolbar
+                  meta={analysisMeta}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  onRecheck={handleRecheck}
+                  rechecking={rechecking}
                 />
               </section>
             )}
@@ -1022,10 +1179,11 @@ function App() {
               setShowSearchResults(false)
             }}
             onClose={() => setShowSearchResults(false)}
+            onIssueSelect={handleIssueSelect}
           />
         ) : (
           <div className="main-content">
-            {graphData && viewMode === 'graph' && (
+            {graphData && viewMode === 'graph' && !selectedIssue && (
               <button
                 className="floating-search-button"
                 onClick={() => setShowSearchOverlay(true)}
@@ -1105,8 +1263,19 @@ function App() {
                 </div>
               </div>
             )}
-            {graphData ? (
-              viewMode === 'graph' ? (
+            {graphData && selectedIssue ? (
+              <FindingPage
+                issue={selectedIssue}
+                onBack={closeFinding}
+                backLabel={findingBackLabel}
+                onSelectFingerprint={openFingerprint}
+              />
+            ) : graphData ? (
+              viewMode === 'paths' ? (
+                <ExploitPathsView graphData={visibleGraph} onIssueSelect={handleIssueSelect} />
+              ) : viewMode === 'archived' ? (
+                <ArchivedFindings archived={analysisMeta?.archived} />
+              ) : viewMode === 'graph' ? (
                 <ActionGraph 
                   graphData={visibleGraph} 
                   onNodeSelect={(node) => { setFocusFingerprint(null); setSelectedNode(node) }}
@@ -1196,10 +1365,11 @@ function App() {
               inputFormRef.current.setRepository(value)
             }
           }}
+          onIssueSelect={graphData && analysisMeta ? handleIssueSelect : undefined}
         />
       )}
 
-      {selectedIssue && (
+      {selectedIssue && !graphData && (
         <IssueDetailsModal
           issue={selectedIssue}
           otherInstances={selectedIssue.otherInstances || []}

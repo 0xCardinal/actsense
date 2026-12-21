@@ -1,0 +1,7 @@
+name: pilot-action
+runs:
+  using: composite
+  steps:
+    - name: legacy
+      shell: bash
+      run: echo "::set-env name=FOO::bar"

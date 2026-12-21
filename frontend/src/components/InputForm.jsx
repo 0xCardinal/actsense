@@ -16,7 +16,7 @@ export function orgFromInput(value) {
   return OWNER_RE.test(v) ? v : null
 }
 
-const InputForm = forwardRef(({ onAudit, loading, onOpenYAMLEditor, variant = 'sidebar', defaults = {}, onValuesChange }, ref) => {
+const InputForm = forwardRef(({ onAudit, onAuditLocal, loading, onOpenYAMLEditor, variant = 'sidebar', defaults = {}, onValuesChange }, ref) => {
   const [input, setInput] = useState(defaults.input || '')
   const [githubToken, setGithubToken] = useState(defaults.token || '')
   const [useClone, setUseClone] = useState(Boolean(defaults.useClone))
@@ -263,6 +263,19 @@ const InputForm = forwardRef(({ onAudit, loading, onOpenYAMLEditor, variant = 's
           <span>Clone repo</span>
           <span className="toggle-track" aria-hidden="true"><span className="toggle-thumb" /></span>
         </label>
+
+        <button
+          type="button"
+          className="tool-chip"
+          onClick={onAuditLocal}
+          disabled={loading}
+          title="Audit a repository folder on this computer. Only its workflows and the local actions they use are read."
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M1.75 12.5v-9h4.5l1.5 2h6.5v7a1 1 0 0 1-1 1h-10.5a1 1 0 0 1-1-1Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          </svg>
+          <span>Local repo</span>
+        </button>
 
         {isHero && <span className="form-toolbar-spacer" aria-hidden="true" />}
         {isHero && createWorkflowButton}

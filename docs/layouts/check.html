@@ -1,5 +1,6 @@
 {{ define "main" }}
-{{- $data := site.Data.checks -}}
+{{- $section := .Section -}}
+{{- $data := cond (eq $section "gitlab") site.Data.gitlab_checks site.Data.checks -}}
 {{- $slug := .File.ContentBaseName -}}
 {{- $current := dict -}}
 {{- $currentCat := dict -}}
@@ -15,7 +16,7 @@
   <div class="ck-detail-layout">
     <aside class="ck-rail" aria-label="All checks" data-checks-root>
       <div class="ck-rail-inner">
-        <a class="ck-rail-back" href="/vulnerabilities/">
+        <a class="ck-rail-back" href="/{{ $section }}/">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
           All {{ $data.total }} checks
         </a>
@@ -26,7 +27,7 @@
           <div class="ck-rail-group" data-check-group>
             <p class="ck-rail-heading">{{ .name }}</p>
             {{- range .checks }}
-            <a href="/vulnerabilities/{{ .slug }}/" class="ck-rail-item ck-sev-{{ .severity }}{{ if eq .slug $slug }} is-current{{ end }}"
+            <a href="/{{ $section }}/{{ .slug }}/" class="ck-rail-item ck-sev-{{ .severity }}{{ if eq .slug $slug }} is-current{{ end }}"
                {{- if eq .slug $slug }} aria-current="page"{{ end }}
                data-check data-severity="{{ .severity }}" data-category="{{ $cat.id }}"
                data-text="{{ lower (printf "%s %s %s" .title .slug .summary) }}">
@@ -45,7 +46,7 @@
       <main class="ck-article-main">
         {{- if $current.slug }}
         <div class="ck-meta">
-          <a class="ck-meta-cat" href="/vulnerabilities/#{{ $currentCat.id }}">{{ $currentCat.name }}</a>
+          <a class="ck-meta-cat" href="/{{ $section }}/#{{ $currentCat.id }}">{{ $currentCat.name }}</a>
           <span class="ck-pill ck-sev-{{ $current.severity }}">{{ humanize $current.severity }}{{ if gt (len $current.severities) 1 }}<span class="ck-pill-range"> – {{ humanize (index $current.severities (sub (len $current.severities) 1)) }}</span>{{ end }}</span>
           <code class="ck-slug" title="Issue type reported by actsense">{{ $current.slug }}</code>
         </div>

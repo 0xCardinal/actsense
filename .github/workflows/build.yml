@@ -84,7 +84,8 @@ jobs:
           import repo_cloner
           import analysis_storage
           import config_loader
-          from rules import security
+          from rules.registry import all_rules
+          assert all_rules(), 'no rules registered'
           print('All critical imports successful')
           "
 

@@ -1,0 +1,23 @@
+name: PR image
+on:
+  pull_request_target:
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          submodules: recursive
+      - run: docker buildx build -t app:pr .
+  gated:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: git submodule update --init
+      - uses: docker/build-push-action@v6
+        with:
+          context: .

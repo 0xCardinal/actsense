@@ -1,10 +1,10 @@
 {
-  "total": 79,
+  "total": 90,
   "totals": {
-    "critical": 17,
-    "high": 36,
-    "medium": 15,
-    "low": 11
+    "critical": 23,
+    "high": 39,
+    "medium": 16,
+    "low": 12
   },
   "categories": [
     {
@@ -63,6 +63,15 @@
           "severity": "high",
           "severities": [
             "high"
+          ]
+        },
+        {
+          "slug": "unpinned_container_image",
+          "title": "Unpinned Container Image",
+          "summary": "GitHub Actions allows jobs to run inside Docker containers via the container key and to spin up sidecar services via services.",
+          "severity": "medium",
+          "severities": [
+            "medium"
           ]
         },
         {
@@ -276,6 +285,16 @@
           "severities": [
             "low"
           ]
+        },
+        {
+          "slug": "transitive_secrets_inherit",
+          "title": "Transitive Secrets Inherit",
+          "summary": "secrets: inherit hands a reusable workflow every secret its caller can see (see Reusable Workflow Secrets Inheritance).",
+          "severity": "high",
+          "severities": [
+            "high",
+            "medium"
+          ]
         }
       ]
     },
@@ -344,6 +363,55 @@
           "slug": "shell_injection",
           "title": "Shell Injection",
           "summary": "Workflows that pipe user-controlled input directly to shell interpreters (bash, sh, zsh) without validation create code injection vulnerabilities: attackers can\u2026",
+          "severity": "critical",
+          "severities": [
+            "critical",
+            "high"
+          ]
+        },
+        {
+          "slug": "env_indirection_injection",
+          "title": "Env Indirection Injection",
+          "summary": "The standard fix for Shell Injection is to move ${{ github.event. }} into env: and use \"$VAR\" in the script, so the shell expands the value as data instead of parsing\u2026",
+          "severity": "critical",
+          "severities": [
+            "critical",
+            "high"
+          ]
+        },
+        {
+          "slug": "workflow_command_injection",
+          "title": "Workflow Command Injection",
+          "summary": "The runner scans every line a step prints for workflow commands (::name args::value). set-env and add-path were disabled in 2020 (see Insecure Commands), but others\u2026",
+          "severity": "high",
+          "severities": [
+            "high",
+            "medium"
+          ]
+        },
+        {
+          "slug": "step_summary_injection",
+          "title": "Step Summary Injection",
+          "summary": "Anything a step appends to $GITHUBSTEPSUMMARY is rendered as GitHub-flavoured Markdown on the workflow run page.",
+          "severity": "low",
+          "severities": [
+            "low"
+          ]
+        },
+        {
+          "slug": "untrusted_docker_build",
+          "title": "Untrusted Docker Build",
+          "summary": "Building a container image runs every RUN instruction in the Dockerfile on the build host.",
+          "severity": "critical",
+          "severities": [
+            "critical",
+            "high"
+          ]
+        },
+        {
+          "slug": "untrusted_submodule_checkout",
+          "title": "Untrusted Submodule Checkout",
+          "summary": "A pull request can edit .gitmodules, so it chooses the URLs that a submodule fetch connects to.",
           "severity": "critical",
           "severities": [
             "critical",
@@ -774,6 +842,53 @@
           "summary": "GitHub Actions caches (via actions/cache or the built-in caching of setup- actions) are shared across workflow runs to speed up builds.",
           "severity": "high",
           "severities": [
+            "high"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "AI & Agentic Workflows",
+      "id": "ai-agentic-workflows",
+      "checks": [
+        {
+          "slug": "ai_agent_prompt_injection",
+          "title": "AI Agent Prompt Injection",
+          "summary": "A coding agent in a workflow (Claude Code, Codex, Gemini CLI, Copilot-style agents and similar) treats the text it is given as instructions.",
+          "severity": "critical",
+          "severities": [
+            "critical",
+            "high",
+            "medium"
+          ]
+        },
+        {
+          "slug": "ai_agent_excessive_privileges",
+          "title": "AI Agent Excessive Privileges",
+          "summary": "An agent's tools decide what a successful prompt injection can do.",
+          "severity": "high",
+          "severities": [
+            "high",
+            "medium"
+          ]
+        },
+        {
+          "slug": "llm_output_injection",
+          "title": "LLM Output Injection",
+          "summary": "A model's answer is shaped by whatever it read, so output from an LLM step is as untrusted as the issue, pull request or file behind it.",
+          "severity": "critical",
+          "severities": [
+            "critical",
+            "high"
+          ]
+        },
+        {
+          "slug": "mcp_config_poisoning",
+          "title": "MCP Configuration Poisoning",
+          "summary": "Coding agents read their configuration from the working tree.",
+          "severity": "critical",
+          "severities": [
+            "critical",
             "high"
           ]
         }
