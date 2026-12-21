@@ -20,6 +20,7 @@ from workflow_parser import WorkflowParser
 from security_auditor import SecurityAuditor
 from graph_builder import GraphBuilder
 from repo_cloner import RepoCloner, CloneError
+from local_repository import LocalRepository, LocalRepositoryClient
 from analysis_storage import AnalysisStorage
 from dismissals import DismissalStore, apply_dismissals
 from drift import carry_archive, compare as compare_scans
@@ -87,6 +88,8 @@ class AuditRequest(BaseModel):
     action: Optional[str] = None
     github_token: Optional[str] = None
     use_clone: bool = False  # New option to use clone instead of API
+    # Files of a repository on the user's machine, audited instead of fetching one.
+    local: Optional[LocalRepository] = None
 
 
 class VerdictRequest(BaseModel):
@@ -98,6 +101,8 @@ class VerdictRequest(BaseModel):
 
 class RecheckRequest(BaseModel):
     github_token: Optional[str] = None
+    # The folder's current files; required to recheck a local analysis.
+    local: Optional[LocalRepository] = None
 
 
 class ValidateRequest(BaseModel):
@@ -566,12 +571,12 @@ async def audit_repository(
         # best-effort default branch for URL construction.
         pass
 
-    graph.add_node(
-        repo_node_id,
-        repo_node_id,
-        "repository",
-        {"owner": owner, "repo": repo, "default_branch": default_branch},
-    )
+    metadata = {"owner": owner, "repo": repo, "default_branch": default_branch}
+    is_local = isinstance(client, LocalRepositoryClient)
+    if is_local:
+        # The files may not be on GitHub (or not in this state), so nothing links there.
+        metadata["source"] = "local"
+    graph.add_node(repo_node_id, repo_node_id, "repository", metadata)
 
     clone_path = None
     visited: Set[str] = set()
@@ -585,7 +590,7 @@ async def audit_repository(
             async def load(workflow_file):
                 return cloner.get_file_content(clone_path, workflow_file["path"])
         else:
-            _log("Fetching workflows via API...")
+            _log("Reading local workflows..." if is_local else "Fetching workflows via API...")
             workflows = await client.get_workflows(owner, repo)
 
             async def load(workflow_file):
@@ -669,7 +674,8 @@ def _store_audit(graph: GraphBuilder, repository: Optional[str], action: Optiona
     graph_data = graph.get_graph_data()
     statistics = graph.get_statistics()
 
-    previous = storage.get_analysis(previous_id) if previous_id else storage.latest_for(repository, action)
+    previous = storage.get_analysis(previous_id) if previous_id else storage.latest_for(
+        repository, action, local=method == "local")
     current = {
         "id": str(uuid.uuid4()),
         "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
@@ -694,6 +700,7 @@ def _store_audit(graph: GraphBuilder, repository: Optional[str], action: Optiona
         "timestamp": current["timestamp"],
         "repository": repository,
         "action": action,
+        "method": method,
         "graph": graph_data,
         "statistics": statistics,
         "drift": drift,
@@ -704,12 +711,17 @@ def _store_audit(graph: GraphBuilder, repository: Optional[str], action: Optiona
 async def _run_audit(request: AuditRequest, log_fn: Optional[Callable[[str], None]] = None,
                      previous_id: Optional[str] = None) -> Dict[str, Any]:
     """Run a repository or action audit, persist it, and return the result payload (see _store_audit)."""
-    client = GitHubClient(token=request.github_token)
+    client = (LocalRepositoryClient(request.local, token=request.github_token) if request.local
+              else GitHubClient(token=request.github_token))
+    method = "local" if request.local else "clone" if request.use_clone else "api"
     graph = GraphBuilder()
     try:
         repository = None
         action = None
-        if request.repository:
+        if request.local:
+            repository = f"{client.owner}/{client.repo}"
+            await audit_repository(client, client.owner, client.repo, graph, log_fn=log_fn)
+        elif request.repository:
             owner, repo = _parse_repository_input(request.repository)
             repository = f"{owner}/{repo}"
             await audit_repository(client, owner, repo, graph, request.use_clone, request.github_token, log_fn=log_fn)
@@ -717,11 +729,11 @@ async def _run_audit(request: AuditRequest, log_fn: Optional[Callable[[str], Non
             action = request.action.strip()
             await resolve_action_dependencies(client, action, graph, set(), log_fn=log_fn)
         else:
-            raise HTTPException(status_code=400, detail="Either repository or action must be provided")
+            raise HTTPException(status_code=400, detail="Either repository, action or local must be provided")
 
         if log_fn:
             log_fn("Building final graph...")
-        return _store_audit(graph, repository, action, "clone" if request.use_clone else "api", previous_id)
+        return _store_audit(graph, repository, action, method, previous_id)
     finally:
         await _close_client(client)
 
@@ -1818,6 +1830,14 @@ async def recheck_analysis(analysis_id: str, request: RecheckRequest):
         raise HTTPException(status_code=400, detail="Inline workflow analyses cannot be rechecked")
     audit_request = AuditRequest(repository=analysis.get("repository"), action=analysis.get("action"),
                                  github_token=request.github_token, use_clone=analysis.get("method") == "clone")
+    if analysis.get("method") == "local":
+        if not request.local:
+            raise HTTPException(status_code=400, detail="Choose the local repository folder again to recheck it")
+        picked = LocalRepositoryClient(request.local)
+        if f"{picked.owner}/{picked.repo}" != analysis.get("repository"):
+            raise HTTPException(status_code=400, detail=(
+                f"That folder is {picked.owner}/{picked.repo}, but this analysis is of {analysis.get('repository')}"))
+        audit_request.local = request.local
     try:
         return await _run_audit(audit_request, previous_id=analysis_id)
     except HTTPException:

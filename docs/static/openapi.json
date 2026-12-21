@@ -672,6 +672,53 @@
         }
       }
     },
+    "/api/analyses/{analysis_id}/findings/{fingerprint}": {
+      "get": {
+        "summary": "Finding Detail",
+        "description": "One finding with what its page shows: location, docs description, proof of concept, fix and references.",
+        "operationId": "finding_detail_api_analyses__analysis_id__findings__fingerprint__get",
+        "parameters": [
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Analysis Id"
+            }
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Fingerprint"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/analyses/{analysis_id}/verdicts": {
       "post": {
         "summary": "Set Verdicts",
@@ -1203,6 +1250,16 @@
             "type": "boolean",
             "title": "Use Clone",
             "default": false
+          },
+          "local": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalRepository"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1262,6 +1319,54 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LocalRepository": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Folder name; names the target when there is no GitHub remote."
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository",
+            "description": "`owner/repo` of the folder's GitHub remote, if any."
+          },
+          "default_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Branch",
+            "description": "Default branch, used when GitHub cannot be asked."
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Files",
+            "description": "File contents by path relative to the repository root."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "files"
+        ],
+        "title": "LocalRepository",
+        "description": "A repository read from disk by the client."
       },
       "OrgScanRequest": {
         "properties": {
@@ -1327,6 +1432,16 @@
               }
             ],
             "title": "Github Token"
+          },
+          "local": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalRepository"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

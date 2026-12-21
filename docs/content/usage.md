@@ -64,9 +64,10 @@ The start screen. The **Try** chips run example audits.
 | `owner/repo`<br>`https://github.com/owner/repo` | Every workflow in `.github/workflows`, plus the actions, reusable workflows and images they use |
 | `owner/repo@ref`<br>`actions/checkout@v4` | That one action at that ref, plus its own dependencies |
 | `org` or `user`<br>`https://github.com/org` | The repositories you pick from that organization or user. See [Scan an organization](#scan-an-organization) |
+| **Local repo** | The workflows in a repository folder on your computer. See [Audit a local repository](#audit-a-local-repository) |
 | **Secure workflow** | A workflow you paste in. See [Fix a workflow](#fix-a-workflow) |
 
-The two options below the input:
+The options below the input:
 
 <div class="as-ui-list">
   <div>
@@ -80,6 +81,14 @@ The two options below the input:
 </div>
 
 Each audit is saved. Open **Previous analyses** at the bottom of the screen and choose **Load** to reopen one without running it again.
+
+### Audit a local repository
+
+Choose **Local repo** and pick the root folder of a repository to audit its workflows as they are on disk, including changes you have not committed or pushed.
+
+- actsense reads `.github/workflows`, the local actions those workflows use (with their Dockerfile or entry point), and the folder's git remote. These files go to your actsense server and nowhere else; the rest of the folder is not used. The actions and images your workflows reference are still looked up on GitHub.
+- If the folder's `origin` is on GitHub, the audit is filed under that `owner/repo` and shares its dismissed findings and verdicts. Otherwise it appears as `local/<folder>`.
+- After editing a workflow, choose **Re-check folder** to see what you fixed. In Chrome and Edge the folder is read again directly until you reload the page; other browsers ask for it each time.
 
 ## Read the results
 

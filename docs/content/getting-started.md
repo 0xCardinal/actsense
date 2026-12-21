@@ -176,7 +176,7 @@ The full **HTTP API** (routes, request and response models, and schemas) is on *
 
 ### Trigger a scan via the API
 
-The primary endpoint is **`POST /api/audit`**. Send JSON with either a **`repository`** or an **`action`** (one of the two audit modes).
+The primary endpoint is **`POST /api/audit`**. Send JSON with a **`repository`**, an **`action`** or a **`local`** repository.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -184,8 +184,9 @@ The primary endpoint is **`POST /api/audit`**. Send JSON with either a **`reposi
 | `action` | string (optional) | A single action reference, e.g. `actions/checkout@v4`. |
 | `github_token` | string (optional) | GitHub PAT for private repositories or higher rate limits. |
 | `use_clone` | boolean (optional) | If `true`, workflows are loaded by **cloning** the repo instead of the GitHub API. For private repos, also set **`GITHUB_TOKEN`** in the server environment (e.g. Docker) or pass `github_token` in the body. |
+| `local` | object (optional) | A repository's files, audited instead of fetching one: `name`, `files` (contents by path, e.g. `.github/workflows/ci.yml`), and optionally `repository` (its `owner/repo` on GitHub) and `default_branch`. The server never reads a path on its own disk. |
 
-Either `repository` or `action` must be present (not both required for every call, but one of them is needed to start an audit).
+One of `repository`, `action` or `local` must be present.
 
 **Examples** (local default: `http://localhost:8000`):
 
@@ -208,6 +209,13 @@ curl -sS -X POST http://localhost:8000/api/audit \
 curl -sS -X POST http://localhost:8000/api/audit \
   -H "Content-Type: application/json" \
   -d '{"action":"actions/checkout@v4"}'
+```
+
+```bash
+# Audit a workflow file that is not on GitHub yet
+jq -n --rawfile ci .github/workflows/ci.yml \
+  '{local: {name: "my-repo", files: {".github/workflows/ci.yml": $ci}}}' |
+  curl -sS -X POST http://localhost:8000/api/audit -H "Content-Type: application/json" -d @-
 ```
 
 **Streaming** (progress log lines as Server-Sent Events): use **`POST /api/audit/stream`** with the same JSON body as `/api/audit`.

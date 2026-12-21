@@ -61,6 +61,7 @@ backend/
 ├── workflow_parser.py      # YAML parsing and action extraction
 ├── graph_builder.py        # Dependency graph construction
 ├── repo_cloner.py          # Git repository cloning
+├── local_repository.py     # Audits a folder the browser read, through a GitHubClient subclass
 ├── analysis_storage.py     # JSON-based analysis persistence
 ├── exploitability.py       # Gates, exploit path and CVSS added to every finding
 ├── cvss.py                 # CVSS 3.1 base score from a vector
@@ -167,6 +168,12 @@ docs/
 - Git repository cloning (alternative to API method)
 - Local file access
 - Cleanup management
+
+#### `local_repository.py`
+- `LocalRepositoryClient` serves one repository's files from memory and passes everything else to GitHub, so a local audit runs the same code as a remote one
+- The browser reads the folder (`frontend/src/localRepository.js`) and sends only workflows, the local actions they use, and those actions' Dockerfiles and entry points; the server never opens a path
+- The target is the folder's GitHub remote (`owner/repo`), or `local/<folder>` without one. Dismissals and verdicts are shared with GitHub audits of that repository; drift is not (`latest_for(local=)`)
+- The repository node has `source: "local"`; links into that repository on GitHub are left out
 
 #### `analysis_storage.py`
 - JSON-based analysis persistence
@@ -670,6 +677,8 @@ Audit a repository or action.
   "statistics": {...}
 }
 ```
+
+To audit a repository from disk, send `local` instead: `{"name": "folder", "files": {".github/workflows/ci.yml": "..."}, "repository": "owner/repo", "default_branch": "main"}` (the last two optional). Rechecking such an analysis needs a fresh `local` in the `/recheck` body.
 
 ### GET `/api/analyses`
 List saved analyses (optional: filter by repository, limit results).

@@ -16,7 +16,10 @@ def _github_url(finding: Dict[str, Any], analysis: Dict[str, Any]) -> Optional[s
     branch = "HEAD"
     for node in analysis.get("graph", {}).get("nodes", []):
         if node.get("type") == "repository":
-            branch = (node.get("metadata") or {}).get("default_branch") or branch
+            metadata = node.get("metadata") or {}
+            if metadata.get("source") == "local":
+                return None
+            branch = metadata.get("default_branch") or branch
     line = finding["issue"].get("line_number")
     return f"https://github.com/{repository}/blob/{branch}/{file}" + (f"#L{line}" if line else "")
 

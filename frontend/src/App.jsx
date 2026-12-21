@@ -20,6 +20,7 @@ import ExploitPathsView from './components/ExploitPathsView'
 import ArchivedFindings from './components/ArchivedFindings'
 import OrgWorkspace from './components/OrgWorkspace'
 import { DismissalContext, withoutDismissed } from './dismissals'
+import { pickLocalRepository, readLocalRepository } from './localRepository'
 import './App.css'
 
 // Keep ?org-scan=<id> in the address bar so a scan survives a reload and can be shared.
@@ -77,6 +78,8 @@ function App() {
     inputFormRef.current?.setRepository(value)
   }, [])
   const auditAbortRef = useRef(null)
+  // The folder behind the last local audit, so a recheck can read it again.
+  const localFolderRef = useRef(null)
   const logsEndRef = useRef(null)
 
   useEffect(() => {
@@ -96,6 +99,7 @@ function App() {
       ? {
           id: analysis.id,
           target: analysis.repository || analysis.action || null,
+          isLocal: analysis.method === 'local',
           drift: analysis.drift || null,
           archived: analysis.archived || [],
         }
@@ -457,8 +461,11 @@ function App() {
     setSelectedNode(null)
     setSelectedIssue(null)
     
+    // A local audit's name would be looked up on GitHub if submitted.
     const repositoryName = analysis.repository || analysis.action || ''
-    if (repositoryName) {
+    if (analysis.method === 'local') {
+      setFormInput('')
+    } else if (repositoryName) {
       setFormInput(repositoryName)
     }
   })
@@ -529,7 +536,16 @@ function App() {
     setRechecking(true)
     setError(null)
     try {
-      const result = await postToAnalysis('recheck', { github_token: formValuesRef.current.token || undefined })
+      const body = { github_token: formValuesRef.current.token || undefined }
+      let folder = null
+      if (analysisMeta.isLocal) {
+        const known = localFolderRef.current
+        folder = known?.target === analysisMeta.target && known.source.live ? known.source : await pickLocalRepository()
+        if (!folder) return
+        body.local = await readLocalRepository(folder)
+      }
+      const result = await postToAnalysis('recheck', body)
+      if (folder) localFolderRef.current = { target: result.repository, source: folder }
       showAnalysis(result)
       setSelectedNode(null)
       setSelectedIssue(null)
@@ -539,7 +555,7 @@ function App() {
     } finally {
       setRechecking(false)
     }
-  }, [postToAnalysis, showAnalysis])
+  }, [analysisMeta, postToAnalysis, showAnalysis])
 
   const dismissalActions = useMemo(() => ({
     analysisId: shareMode ? null : analysisMeta?.id || null,
@@ -812,7 +828,20 @@ function App() {
     setFormInput(scan.org)
   })
 
-  const handleAudit = async (data) => {
+  const handleAuditLocal = async () => {
+    try {
+      const source = await pickLocalRepository()
+      if (!source) return
+      setError(null)
+      const local = await readLocalRepository(source)
+      setFormInput('')
+      await handleAudit({ local, github_token: formValuesRef.current.token || undefined }, source)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const handleAudit = async (data, localSource = null) => {
     if (data.org) {
       handleOrgLookup(data)
       return
@@ -826,7 +855,7 @@ function App() {
     runLayoutTransition(() => {
       setLoading(true)
       setError(null)
-      setAuditTarget(data.repository || data.action || '')
+      setAuditTarget(data.repository || data.action || data.local?.repository || data.local?.name || '')
       setLoadingLogs([])
       setLoadingStage('Connecting…')
     })
@@ -885,6 +914,7 @@ function App() {
                 }
               } else if (eventType === 'result') {
                 receivedResult = true
+                if (localSource) localFolderRef.current = { target: parsed.repository, source: localSource }
                 setOrgView(false)
                 setOrgScanParam(null)
                 setSelectedNode(null)
@@ -952,6 +982,7 @@ function App() {
                 ref={inputFormRef}
                 variant="hero"
                 onAudit={handleAudit}
+                onAuditLocal={handleAuditLocal}
                 loading={loading}
                 onOpenYAMLEditor={() => setShowYAMLEditor(true)}
                 defaults={formValuesRef.current}
@@ -1062,6 +1093,7 @@ function App() {
               <InputForm
                 ref={inputFormRef}
                 onAudit={handleAudit}
+                onAuditLocal={handleAuditLocal}
                 loading={loading}
                 onOpenYAMLEditor={() => setShowYAMLEditor(true)}
                 defaults={formValuesRef.current}

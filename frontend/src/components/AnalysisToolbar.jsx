@@ -50,8 +50,10 @@ function AnalysisToolbar({ meta, viewMode, onViewModeChange, onRecheck, rechecki
       <div className="toolbar-row">
         {meta.target && (
           <button type="button" className="toolbar-btn" onClick={onRecheck} disabled={rechecking}
-            title="Re-audit at the current HEAD and archive what has been fixed">
-            {rechecking ? 'Re-checking…' : 'Re-check HEAD'}
+            title={meta.isLocal
+              ? 'Read the folder again and archive what has been fixed'
+              : 'Re-audit at the current HEAD and archive what has been fixed'}>
+            {rechecking ? 'Re-checking…' : meta.isLocal ? 'Re-check folder' : 'Re-check HEAD'}
           </button>
         )}
         <div className="export-menu">

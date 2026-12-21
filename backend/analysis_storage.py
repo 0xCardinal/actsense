@@ -124,12 +124,16 @@ class AnalysisStorage:
         return analyses
 
     def latest_for(self, repository: Optional[str] = None, action: Optional[str] = None,
-                   exclude: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """The most recent stored analysis of a repository or action, other than ``exclude``."""
+                   exclude: Optional[str] = None, local: bool = False) -> Optional[Dict[str, Any]]:
+        """The most recent stored analysis of a repository or action, other than ``exclude``.
+
+        Audits of a local working copy and of the published repository are
+        separate histories; ``local`` picks which one.
+        """
         if not repository and not action:
             return None
         for meta in self.list_analyses(limit=1000, repository=repository, action=action):
-            if meta["id"] != exclude:
+            if meta["id"] != exclude and (meta["method"] == "local") == local:
                 return self.get_analysis(meta["id"])
         return None
 

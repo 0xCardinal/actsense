@@ -46,6 +46,17 @@ function buildActionDirectoryUrl({ owner, repo, ref, subdir }) {
   return base
 }
 
+// Files of a repository audited from a local folder may not be on GitHub, or
+// not in this state, so links into that repository are dropped.
+function localRepositoryId(graphData) {
+  return graphData?.nodes?.find((n) => n.type === 'repository' && n.metadata?.source === 'local')?.id || null
+}
+
+function linkUnlessLocal(url, localRepository) {
+  const base = `https://github.com/${localRepository}`
+  return localRepository && url && (url === base || url.startsWith(`${base}/`)) ? null : url
+}
+
 function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, onScanRepository, onViewAnalysis, repositoryAuditStatus, onStartAnalysis, setRepositoryInput, focusFingerprint, onIssueSelect }) {
   const [selectedIssueState, setSelectedIssueState] = useState(null)
   // Findings open on their own page when the app offers one (not for share links,
@@ -389,8 +400,10 @@ function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, o
     return null
   }
 
+  const localRepository = localRepositoryId(graphData)
+
   const getGitHubUrl = () => {
-    return getNodeGitHubUrl(node)
+    return linkUnlessLocal(getNodeGitHubUrl(node), localRepository)
   }
 
   const githubUrl = getGitHubUrl()
@@ -623,7 +636,7 @@ function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, o
         <div className="panel-header">
         <h2>Node Details</h2>
         <div className="panel-header-actions">
-          {!shareMode && (
+          {!shareMode && !localRepository && (
             <button
               onClick={handleShareClick}
               className="share-link-button-header"
@@ -872,7 +885,7 @@ function NodeDetailsPanel({ node, graphData, onClose, onNodeSelect, shareMode, o
                 const color = getSeverityColor(severity)
                 // Ensure we have the issue with line_number if available
                 const issueWithLineNumber = issue
-                const issueGitHubUrl = getIssueGitHubUrl(issueWithLineNumber)
+                const issueGitHubUrl = linkUnlessLocal(getIssueGitHubUrl(issueWithLineNumber), localRepository)
                 const otherInstances = findOtherInstances(issue.type)
                 
                 return (
